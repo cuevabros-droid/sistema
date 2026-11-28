@@ -22,8 +22,7 @@ routerApiEscuela.post('/upload-logo', upload.single('imagen'), (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: 'No se subió ningún archivo' });
     }
-    // Construye siempre la ruta limpia usando req.file.filename
-    res.json({ url: `img/${req.file.filename}` }); // o `/img/${req.file.filename}` según tu frontend
+    res.json({ url: `img/${req.file.filename}` });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
