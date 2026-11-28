@@ -5,6 +5,8 @@ import routerImage from './routers/routerImage.js'
 import routerApiPersons from './routers/routerApiPersons.js'
 import routerApiAlumnos from './routers/routerApiAlumnos.js'
 import routerApiLocalidades from './routers/routerApiLocalidades.js';
+import routerApiProvincias from './routers/routerApiProvincias.js';
+import routerApiPaises from './routers/routerApiPaises.js';
 import routerApiNacionalidades from './routers/routerApiNacionalidades.js';
 import routerApiDocumentos from './routers/routerApiDocumentos.js';
 import routerApiDesercion from './routers/routerApiDesercion.js';
@@ -72,6 +74,8 @@ servidor.use(express.urlencoded({ limit: '50mb', extended: true }));
 //Middlewares para los routers
 servidor.use('/', routerLogin)
 servidor.use('/api/localidades', routerApiLocalidades)
+servidor.use('/api/provincias', routerApiProvincias)
+servidor.use('/api/paises', routerApiPaises)
 servidor.use('/api/nacionalidades', routerApiNacionalidades)
 servidor.use('/api/documentos', routerApiDocumentos)
 servidor.use('/api/desercion', routerApiDesercion)
