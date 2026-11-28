@@ -325,6 +325,16 @@ async getAllWithFilters(filtros = {}) {
     }
   }
 
+  async getProvincias() {
+    try {
+      const objetoBuscado = await pool.query(`select * from provincia`);
+      return objetoBuscado.rows;
+    } catch (error) {
+      throw error;
+    }
+  }
+
+
   async getDesercion() {
     try {
       const objetoBuscado = await pool.query(`select * from motivo_desercion`);
@@ -342,6 +352,17 @@ async getAllWithFilters(filtros = {}) {
       throw error;
     }
   }
+
+
+  async getPaises() {
+    try {
+      const objetoBuscado = await pool.query(`select * from pais order by nombre`);
+      return objetoBuscado.rows;
+    } catch (error) {
+      throw error;
+    }
+  }
+
 
   async getDocumentos() {
     try {
@@ -4241,6 +4262,300 @@ async CrearUsuarioEnMasa(objeto) {
       client.release();
     }
   }
+
+
+ async createEscuela(objeto) {
+  //console.log(objeto)
+  
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const entidadeducativa = String(objeto.entidadeducativa || "").trim();
+    const direccion = String(objeto.direccion || "").trim() || null;
+    const numero = String(objeto.numero || "").trim() || null;
+    const telefono = String(objeto.telefono || "").trim() || null;
+    const localidad = String(objeto.localidad || "").trim() || null;
+    const provincia = String(objeto.provincia || "").trim() || null;
+    const departamento = String(objeto.departamento || "").trim() || null;
+    const pais = String(objeto.pais || "").trim() || null;
+    const cue = String(objeto.cue || "").trim() || null;
+    const correo = String(objeto.correo || "").trim() || null;
+    const apoderado = String(objeto.apoderado || "").trim() || null;
+    const cuit = String(objeto.cuit || "").trim() || null;
+    const logo = objeto.logo || null;
+    const cp = String(objeto.cp || "").trim() || null;
+
+    if (!entidadeducativa) {
+      throw crearErrorValidacion("Complete el nombre de la entidad educativa.", 400);
+    }
+
+    // No duplicar nombre de entidad educativa
+    const duplicadoNombre = await client.query(
+      `SELECT 1 FROM entidades_educativas
+       WHERE LOWER(TRIM(entidadeducativa)) = LOWER($1)
+       LIMIT 1`,
+      [entidadeducativa]
+    );
+
+    if (duplicadoNombre.rowCount > 0) {
+      throw crearErrorValidacion(
+        `Ya existe la entidad educativa "${entidadeducativa}".`,
+        400
+      );
+    }
+
+    // No duplicar CUE (si se ingresó)
+    if (cue) {
+      const duplicadoCue = await client.query(
+        `SELECT 1 FROM entidades_educativas
+         WHERE TRIM(cue) = $1
+         LIMIT 1`,
+        [cue]
+      );
+
+      if (duplicadoCue.rowCount > 0) {
+        throw crearErrorValidacion(
+          `Ya existe una entidad educativa registrada con el CUE "${cue}".`,
+          400
+        );
+      }
+    }
+
+    // No duplicar CUIT (si se ingresó)
+    if (cuit) {
+      const duplicadoCuit = await client.query(
+        `SELECT 1 FROM entidades_educativas
+         WHERE TRIM(cuit) = $1
+         LIMIT 1`,
+        [cuit]
+      );
+
+      if (duplicadoCuit.rowCount > 0) {
+        throw crearErrorValidacion(
+          `Ya existe una entidad educativa registrada con el CUIT "${cuit}".`,
+          400
+        );
+      }
+    }
+
+    const resultado = await client.query(
+      `INSERT INTO entidades_educativas (
+         entidadeducativa, direccion, numero, telefono,
+         localidad, provincia, departamento, pais,
+         cue, correo, apoderado, cuit, logo, cp
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        entidadeducativa,
+        direccion,
+        numero,
+        telefono,
+        localidad,
+        provincia,
+        departamento,
+        pais,
+        cue,
+        correo,
+        apoderado,
+        cuit,
+        logo,
+        cp,
+      ]
+    );
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en createEscuela:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+
+async actualizarEscuela(objeto) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const identidadeducativa = Number(objeto.identidadeducativa);
+    const entidadeducativa = String(objeto.entidadeducativa || "").trim();
+    const direccion = String(objeto.direccion || "").trim() || null;
+    const numero = String(objeto.numero || "").trim() || null;
+    const telefono = String(objeto.telefono || "").trim() || null;
+    const localidad = String(objeto.localidad || "").trim() || null;
+    const provincia = String(objeto.provincia || "").trim() || null;
+    const pais = String(objeto.pais || "").trim() || null;
+    const cue = String(objeto.cue || "").trim() || null;
+    const correo = String(objeto.correo || "").trim() || null;
+    const apoderado = String(objeto.apoderado || "").trim() || null;
+    const cuit = String(objeto.cuit || "").trim() || null;
+    const logo = objeto.logo || null;
+    const cp = String(objeto.cp || "").trim() || null;
+
+    if (!identidadeducativa) {
+      throw crearErrorValidacion("Falta el ID de la entidad educativa.", 400);
+    }
+
+    if (!entidadeducativa) {
+      throw crearErrorValidacion("Complete el nombre de la entidad educativa.", 400);
+    }
+
+    // No duplicar nombre de entidad educativa (excluyendo el registro actual)
+    const duplicadoNombre = await client.query(
+      `SELECT 1 FROM entidades_educativas
+       WHERE LOWER(TRIM(entidadeducativa)) = LOWER($1)
+         AND identidadeducativa <> $2
+       LIMIT 1`,
+      [entidadeducativa, identidadeducativa]
+    );
+
+    if (duplicadoNombre.rowCount > 0) {
+      throw crearErrorValidacion(
+        `Ya existe la entidad educativa "${entidadeducativa}".`,
+        400
+      );
+    }
+
+    // No duplicar CUE (si se ingresó, excluyendo el registro actual)
+    if (cue) {
+      const duplicadoCue = await client.query(
+        `SELECT 1 FROM entidades_educativas
+         WHERE TRIM(cue) = $1
+           AND identidadeducativa <> $2
+         LIMIT 1`,
+        [cue, identidadeducativa]
+      );
+
+      if (duplicadoCue.rowCount > 0) {
+        throw crearErrorValidacion(
+          `Ya existe una entidad educativa registrada con el CUE "${cue}".`,
+          400
+        );
+      }
+    }
+
+    // No duplicar CUIT (si se ingresó, excluyendo el registro actual)
+    if (cuit) {
+      const duplicadoCuit = await client.query(
+        `SELECT 1 FROM entidades_educativas
+         WHERE TRIM(cuit) = $1
+           AND identidadeducativa <> $2
+         LIMIT 1`,
+        [cuit, identidadeducativa]
+      );
+
+      if (duplicadoCuit.rowCount > 0) {
+        throw crearErrorValidacion(
+          `Ya existe una entidad educativa registrada con el CUIT "${cuit}".`,
+          400
+        );
+      }
+    }
+
+    const resultado = await client.query(
+      `UPDATE entidades_educativas
+       SET entidadeducativa = $1,
+           direccion = $2,
+           numero = $3,
+           telefono = $4,
+           localidad = $5,
+           provincia = $6,
+           pais = $7,
+           cue = $8,
+           correo = $9,
+           apoderado = $10,
+           cuit = $11,
+           logo = $12,
+           cp = $13
+       WHERE identidadeducativa = $14
+       RETURNING *`,
+      [
+        entidadeducativa,
+        direccion,
+        numero,
+        telefono,
+        localidad,
+        provincia,
+        pais,
+        cue,
+        correo,
+        apoderado,
+        cuit,
+        logo,
+        cp,
+        identidadeducativa,
+      ]
+    );
+
+    if (resultado.rowCount === 0) {
+      throw crearErrorValidacion("No se encontró la entidad educativa a actualizar.", 404);
+    }
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en actualizarEscuela:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+
+async eliminarEscuela(id) {
+  //console.log(objeto)
+  
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+
+    // No duplicar nombre de entidad educativa
+    const existe = await client.query(
+      `SELECT 1 FROM alumno
+       WHERE id_establecimiento = $1
+       LIMIT 1`,
+      [id]
+    );
+
+    const entidadeducativa = await client.query(
+      `SELECT entidadeducativa FROM entidades_educativas
+       WHERE identidadeducativa = $1
+       LIMIT 1`,
+      [id]
+    );
+
+    if (existe.rowCount > 0) {
+      throw crearErrorValidacion(
+        `Ya está siendo usada la entidad educativa "${entidadeducativa.rows[0].entidadeducativa}".`,
+        400
+      );
+    }
+
+ 
+    const resultado = await client.query(
+      `DELETE FROM entidades_educativas WHERE identidadeducativa=$1`,
+      [id]
+    );
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en eliminarEscuela:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+
 
 }
 
