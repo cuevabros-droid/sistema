@@ -4555,7 +4555,262 @@ async eliminarEscuela(id) {
   }
 }
 
+async createParametro(objeto) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
 
+    const parametro = String(objeto.parametro || "").trim();
+    const descripcion = String(objeto.descripcion || "").trim() || null;
+    const desc_corta = String(objeto.desc_corta || "").trim() || null;
+    const valor = String(objeto.valor ?? "").trim();
+    const version_publicacion = String(objeto.version_publicacion || "").trim() || null;
+    const id_establecimiento = Number(objeto.id_establecimiento || objeto.identidadeducativa) || null;
+
+    if (!parametro) {
+      throw crearErrorValidacion("Complete el nombre del parámetro.", 400);
+    }
+
+    if (!valor) {
+      throw crearErrorValidacion("Complete el valor del parámetro.", 400);
+    }
+
+    if (!id_establecimiento) {
+      throw crearErrorValidacion("Debe indicar la institución (id_establecimiento).", 400);
+    }
+
+    // No duplicar nombre de parámetro dentro de la misma institución
+    const duplicadoParametro = await client.query(
+      `SELECT 1 FROM parametros_sistema
+       WHERE LOWER(TRIM(parametro)) = LOWER($1)
+         AND id_establecimiento = $2
+       LIMIT 1`,
+      [parametro, id_establecimiento]
+    );
+
+    if (duplicadoParametro.rowCount > 0) {
+      throw crearErrorValidacion(
+        `Ya existe el parámetro "${parametro}" para esta institución.`,
+        400
+      );
+    }
+
+    const resultado = await client.query(
+      `INSERT INTO parametros_sistema (
+         parametro, descripcion, desc_corta, valor,
+         version_publicacion, id_establecimiento
+       )
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [
+        parametro,
+        descripcion,
+        desc_corta,
+        valor,
+        version_publicacion,
+        id_establecimiento,
+      ]
+    );
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en createParametro:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+
+async updateParametro(objeto) {
+  //console.log(objeto)
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const parametroId = Number(objeto.id_parametro) || null;
+    const parametro = String(objeto.parametro || "").trim();
+    const descripcion = String(objeto.descripcion || "").trim() || null;
+    const desc_corta = String(objeto.desc_corta || "").trim();
+    const valor = String(objeto.valor ?? "").trim();
+    const version_publicacion = String(objeto.version_publicacion || "").trim() || null;
+    const id_establecimiento = Number(objeto.id_establecimiento || objeto.identidadeducativa) || null;
+
+    if (!parametroId) {
+      throw crearErrorValidacion("Identificador de parámetro inválido.", 400);
+    }
+
+    if (!parametro) {
+      throw crearErrorValidacion("Complete el nombre del parámetro.", 400);
+    }
+
+    if (!desc_corta) {
+      throw crearErrorValidacion("Complete la descripción corta del parámetro.", 400);
+    }
+
+    if (!valor) {
+      throw crearErrorValidacion("Complete el valor del parámetro.", 400);
+    }
+
+    if (!id_establecimiento) {
+      throw crearErrorValidacion("Debe indicar la institución (id_establecimiento).", 400);
+    }
+
+    // 1. Obtener el estado actual del registro para validar existencia y detectar cambios críticos
+    const actualRes = await client.query(
+      `SELECT id_parametro, parametro, valor, id_establecimiento
+       FROM parametros_sistema
+       WHERE id_parametro = $1
+         AND id_establecimiento = $2
+       FOR UPDATE`,
+      [parametroId, id_establecimiento]
+    );
+
+    if (actualRes.rowCount === 0) {
+      throw crearErrorValidacion(
+        "El parámetro indicado no existe o no pertenece a la institución seleccionada.",
+        404
+      );
+    }
+
+    const registroActual = actualRes.rows[0];
+
+    // 2. No duplicar nombre de parámetro dentro de la misma institución (excluyendo el propio id_parametro)
+    const duplicadoParametro = await client.query(
+      `SELECT 1 FROM parametros_sistema
+       WHERE LOWER(TRIM(parametro)) = LOWER($1)
+         AND id_establecimiento = $2
+         AND id_parametro <> $3
+       LIMIT 1`,
+      [parametro, id_establecimiento, parametroId]
+    );
+
+    if (duplicadoParametro.rowCount > 0) {
+      throw crearErrorValidacion(
+        `Ya existe otro parámetro llamado "${parametro}" para esta institución.`,
+        400
+      );
+    }
+
+    // 3. Advertencia de auditoría en consola si cambian campos sensibles que gobiernan la lógica del sistema
+    const cambioNombre = registroActual.parametro.trim() !== parametro;
+    const cambioValor = String(registroActual.valor ?? "").trim() !== valor;
+
+    if (cambioNombre || cambioValor) {
+      console.warn(
+        `⚠️ [AUDITORÍA PARÁMETROS] Modificación crítica en id_parametro=${parametroId} (Institución ${id_establecimiento}): ` +
+        (cambioNombre ? `nombre "${registroActual.parametro}" -> "${parametro}". ` : "") +
+        (cambioValor ? `valor "${registroActual.valor}" -> "${valor}".` : "")
+      );
+    }
+
+    const resultado = await client.query(
+      `UPDATE parametros_sistema
+       SET parametro = $1,
+           descripcion = $2,
+           desc_corta = $3,
+           valor = $4,
+           version_publicacion = $5
+       WHERE id_parametro = $6
+         AND id_establecimiento = $7
+       RETURNING *`,
+      [
+        parametro,
+        descripcion,
+        desc_corta,
+        valor,
+        version_publicacion,
+        parametroId,
+        id_establecimiento,
+      ]
+    );
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en updateParametro:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+
+async deleteParametro(idOrObjeto, maybeIdEstablecimiento) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    // Soporta deleteParametro(id), deleteParametro(id, id_establecimiento) o deleteParametro({ id_parametro, id_establecimiento })
+    const isObj = typeof idOrObjeto === "object" && idOrObjeto !== null;
+    const parametroId = Number(
+      isObj ? (idOrObjeto.id_parametro || idOrObjeto.id) : idOrObjeto
+    ) || null;
+    const idEstablecimiento = Number(
+      isObj
+        ? (idOrObjeto.id_establecimiento || idOrObjeto.identidadeducativa)
+        : maybeIdEstablecimiento
+    ) || null;
+
+    if (!parametroId) {
+      throw crearErrorValidacion("Identificador de parámetro inválido.", 400);
+    }
+
+    // 1. Verificar que el parámetro exista (y pertenezca a la institución si viene el filtro)
+    const existente = await client.query(
+      idEstablecimiento
+        ? `SELECT id_parametro, parametro, id_establecimiento
+           FROM parametros_sistema
+           WHERE id_parametro = $1
+             AND id_establecimiento = $2
+           LIMIT 1`
+        : `SELECT id_parametro, parametro, id_establecimiento
+           FROM parametros_sistema
+           WHERE id_parametro = $1
+           LIMIT 1`,
+      idEstablecimiento ? [parametroId, idEstablecimiento] : [parametroId]
+    );
+
+    if (existente.rowCount === 0) {
+      throw crearErrorValidacion(
+        "El parámetro indicado no existe o no pertenece a la institución seleccionada.",
+        404
+      );
+    }
+
+    const registro = existente.rows[0];
+
+    // 2. Auditoría en consola antes de eliminar
+    console.warn(
+      `⚠️ [AUDITORÍA PARÁMETROS] Eliminando parámetro "${registro.parametro}" (id_parametro=${registro.id_parametro}, institución=${registro.id_establecimiento}).`
+    );
+
+    // 3. Eliminación definitiva
+    const resultado = await client.query(
+      idEstablecimiento
+        ? `DELETE FROM parametros_sistema
+           WHERE id_parametro = $1
+             AND id_establecimiento = $2
+           RETURNING *`
+        : `DELETE FROM parametros_sistema
+           WHERE id_parametro = $1
+           RETURNING *`,
+      idEstablecimiento ? [parametroId, idEstablecimiento] : [parametroId]
+    );
+
+    await client.query("COMMIT");
+    return [resultado.rows[0]];
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("❌ Error en deleteParametro:", error.message);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 }
 
