@@ -1,11 +1,29 @@
 import { pool } from "../../daos/db/pgClient.js";
 import { format } from "date-fns";
+import enviarMail from "../../negocio/utils/nodemailer.js";
+import crypto from "crypto"; // o const crypto = require("crypto");
+
 
 // Helper para lanzar errores HTTP controlados hacia el controlador
 function crearErrorValidacion(mensaje, statusCode = 409) {
   const err = new Error(mensaje);
   err.statusCode = statusCode;
   return err;
+}
+
+
+function cifrarClaveEmail(textoPlano) {
+  if (!textoPlano) return null;
+
+  const claveSecreta = process.env.EMAIL_SECRET_KEY || process.env.SALTEV || "clave_por_defecto_cambiar";
+  const key = crypto.createHash("sha256").update(String(claveSecreta)).digest(); // 32 bytes para AES-256
+  const iv = crypto.randomBytes(12); // recomendado para GCM
+
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const encriptado = Buffer.concat([cipher.update(textoPlano, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return `${iv.toString("hex")}:${authTag.toString("hex")}:${encriptado.toString("hex")}`;
 }
 
 class ContainerPg {
@@ -1297,7 +1315,21 @@ async getSaldosPorAlumno(id) {
   async getGrado(id_establecimiento) {
     try {
       const objetoBuscado = await pool.query(
-        `select g.jerarquia, g.id_grado, g.nombre, g.id_nivel, g.observaciones, g.id_grado_siguiente, g.nombre_corto, n.nombre as nombre_nivel  from grado g, nivel n where g.id_nivel = n.id_nivel and g.id_establecimiento = $1 and n.id_establecimiento = $1 order by id_grado`,
+              `SELECT
+        g.jerarquia,
+        g.id_grado,
+        g.nombre,
+        g.id_nivel,
+        g.observaciones,
+        g.id_grado_siguiente,
+        g.nombre_corto,
+        n.nombre AS nombre_nivel
+      FROM grado g
+      LEFT JOIN nivel n
+        ON g.id_nivel = n.id_nivel
+      AND n.id_establecimiento = g.id_establecimiento
+      WHERE g.id_establecimiento = $1
+      ORDER BY g.id_grado;`,
         [id_establecimiento],
       );
       return objetoBuscado.rows;
@@ -1488,7 +1520,7 @@ async getSaldosPorAlumno(id) {
   async getMedios() {
     try {
       const objetoBuscado = await pool.query(
-        `select id_medio_pago, nombre from medio_pago order by jerarquia`,
+        `select * from medio_pago order by jerarquia`,
       );
       return objetoBuscado.rows;
     } catch (error) {
@@ -1846,119 +1878,27 @@ async generarArchivoDebito(idEstablecimiento = null) {
     }
   }
 
-async createPagoCuota(objeto) {
-    const query = `
-INSERT INTO transaccion_cuenta_corriente (
-    id_alumno_cc,
-    fecha_transaccion,
-    id_estado_cuota,
-    importe,
-    fecha_pago,
-    fecha_respuesta_prisma,
-    usuario_ultima_modificacion,
-    fecha_ultima_modificacion,
-    numero_comprobante,
-    numero_lote,
-    numero_autorizacion,
-    id_medio_pago,
-    id_marca_tarjeta,
-    id_motivo_rechazo1,
-    id_motivo_rechazo2,
-    codigo_error_debito,
-    descripcion_error_debito,
-    punto_venta,
-    comprobante_tipo,
-    comprobante_numero,
-    importe_actualizado,
-    fecha_actualizacion_importe,
-    cae,
-    notificado_rechazo,
-    fecha_notificacion_rechazo,
-    notificado_whatsapp,
-    fecha_notificacion_whatsapp,
-    notificado_mail,
-    fecha_notificacion_mail
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 
-    $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 
-    $21, $22, $23, $24, $25, $26, $27, $28, $29
-) 
-RETURNING id_transaccion_cc;
-    `;
-
-    try {
-      await pool.query("BEGIN");
-
-      // $9: Comprobante Manual del Formulario
-      const nroComprobanteManual = objeto.nroComprobante || objeto.numero_comprobante;
-
-      // $20: Factura Electrónica de AFIP
-      const nroFacturaAfip = objeto.comprobante_numero;
-
-      const valoresBrutos = [
-        objeto.id_alumno_cc,
-        objeto.fecha_transaccion,
-        objeto.id_estado_cuota,
-        objeto.importe,
-        objeto.fechaPago,
-        objeto.fecha_respuesta_prisma,
-        objeto.usuario,
-        objeto.fecha_ultima_modificacion,
-        nroComprobanteManual, // $9: numero_comprobante (Manual)
-        objeto.nroLote,
-        objeto.nroAutorizacion,
-        objeto.id_medio_pago,
-        objeto.id_marca_tarjeta,
-        objeto.id_motivo_rechazo1,
-        objeto.id_motivo_rechazo2,
-        objeto.codigo_error_debito,
-        objeto.descripcion_error_debito,
-        objeto.punto_venta || objeto.puntoVenta,
-        objeto.comprobante_tipo || objeto.tipoComprobante,   
-        nroFacturaAfip,       // $20: comprobante_numero (AFIP)
-        false,
-        null,
-        objeto.cae,
-        false,
-        null,
-        false,
-        null,
-        false,
-        null
-      ];
-
-      const valores = valoresBrutos.map((val) => (val === "" || val === undefined ? null : val));
-
-      console.log("Intentando insertar registro con los valores:", valores);
-
-      const resultado = await pool.query(query, valores);
-
-      await pool.query("COMMIT");
-
-      return resultado;
-    } catch (error) {
-      await pool.query("ROLLBACK");
-      console.error("❌ Error al insertar múltiples registros en Postgres:", error);
-      throw error;
-    }
-  }
-
-// ALTA MÚLTIPLE DE CARGOS
 async GenerarPagos(objeto) {
   const client = await pool.connect();
 
-  // 1. Excluye el cargo de inscripción (id_cargo_cuenta_corriente <> 1) para evitar que la cuota 1
-  // detecte sus propias cuotas subsiguientes del mismo lote como "deuda impaga"
-  const checkDeudaQuery = `
-    SELECT 1 
-    FROM transaccion_cuenta_corriente tcc
-    INNER JOIN alumno_cuenta_corriente acc ON acc.id_alumno_cc = tcc.id_alumno_cc
-    WHERE acc.id_alumno = $1
-      AND acc.id_cargo_cuenta_corriente <> 1
-    GROUP BY acc.id_alumno
-    HAVING SUM(tcc.importe) > 0
-    LIMIT 1;
-  `;
+  let listaItems = [];
+  if (Array.isArray(objeto)) {
+    listaItems = objeto;
+  } else if (objeto && typeof objeto === 'object') {
+    if (Array.isArray(objeto.items)) listaItems = objeto.items;
+    else if (Array.isArray(objeto.payload)) listaItems = objeto.payload;
+    else if (Array.isArray(objeto.data)) listaItems = objeto.data;
+  }
+
+  const usuarioSistema = (objeto && typeof objeto === 'object' && !Array.isArray(objeto))
+    ? (objeto.usuario_sistema || 'SISTEMA')
+    : 'SISTEMA';
+
+  const idEstablecimiento =
+    (objeto && typeof objeto === 'object' && !Array.isArray(objeto)
+      ? (objeto.id_establecimiento || objeto.identidadeducativa)
+      : null)
+    || (listaItems[0] ? (listaItems[0].id_establecimiento || listaItems[0].identidadeducativa) : null);
 
   const obtenerAlumnoQuery = `
     SELECT 
@@ -1975,9 +1915,15 @@ async GenerarPagos(objeto) {
   `;
 
   const obtenerAnioCursado = `
-    SELECT anio_cursada 
-    FROM alumno_datos_cursada 
-    WHERE id_alumno = $1 AND anio_cursada IN (SELECT id_anio FROM anio WHERE id_anio = $2);
+    SELECT adc.anio_cursada 
+    FROM alumno_datos_cursada adc
+    LEFT JOIN anio a ON a.id_anio = $2
+    WHERE adc.id_alumno = $1
+      AND (
+        adc.anio_cursada::text = $2::text
+        OR (a.anio IS NOT NULL AND adc.anio_cursada::text = a.anio::text)
+      )
+    LIMIT 1;
   `;
 
   const query1 = `
@@ -2006,26 +1952,6 @@ async GenerarPagos(objeto) {
     RETURNING *;
   `;
 
-  let listaItems = [];
-  if (Array.isArray(objeto)) {
-    listaItems = objeto;
-  } else if (objeto && typeof objeto === 'object') {
-    if (Array.isArray(objeto.items)) listaItems = objeto.items;
-    else if (Array.isArray(objeto.payload)) listaItems = objeto.payload;
-    else if (Array.isArray(objeto.data)) listaItems = objeto.data;
-  }
-
-  const usuarioSistema = (objeto && typeof objeto === 'object' && !Array.isArray(objeto))
-    ? (objeto.usuario_sistema || 'SISTEMA')
-    : 'SISTEMA';
-
-  // Obtener el ID del establecimiento
-  const idEstablecimiento = 
-    (objeto && typeof objeto === 'object' && !Array.isArray(objeto) 
-      ? (objeto.id_establecimiento || objeto.identidadeducativa) 
-      : null)
-    || (listaItems[0] ? (listaItems[0].id_establecimiento || listaItems[0].identidadeducativa) : null);
-
   let generados = 0;
   let noGenerados = 0;
   const detallesGenerados = [];
@@ -2034,7 +1960,7 @@ async GenerarPagos(objeto) {
   try {
     await client.query("BEGIN");
 
-    // 2. Lectura priorizando el id_establecimiento exacto mediante CASE WHEN
+    // 1. Parámetros del sistema priorizando el establecimiento
     const paramsMap = {};
     try {
       let sqlParams = `
@@ -2049,11 +1975,13 @@ async GenerarPagos(objeto) {
           'importe_cuota_tres_nivel_inicial',
           'importe_cuota_uno_nivel_primario',
           'importe_cuota_dos_nivel_primario',
-          'importe_cuota_tres_nivel_primario'
+          'importe_cuota_tres_nivel_primario',
+          'envia_notif_al_generar_cargo',
+          'envia_detalle_deuda_en_correo',
+          'envia_forma_pago_en_correo'
         )
       `;
       const queryValues = [];
-
       if (idEstablecimiento) {
         sqlParams += ` AND (id_establecimiento = $1 OR id_establecimiento IS NULL) 
                        ORDER BY CASE WHEN id_establecimiento = $1 THEN 0 ELSE 1 END ASC`;
@@ -2061,7 +1989,7 @@ async GenerarPagos(objeto) {
       }
 
       const resParams = await client.query(sqlParams, queryValues);
-      resParams.rows.forEach(r => {
+      resParams.rows.forEach((r) => {
         if (paramsMap[r.parametro] === undefined) {
           paramsMap[r.parametro] = String(r.valor).trim();
         }
@@ -2070,18 +1998,98 @@ async GenerarPagos(objeto) {
       console.error("Error al leer parametros_sistema:", eParams);
     }
 
+    // 2. Resolver niveles del establecimiento
+    let idNivelInicial = null;
+    let idNivelPrimario = null;
+    try {
+      const sqlNiveles = idEstablecimiento
+        ? `SELECT id_nivel, nombre, nombre_corto
+           FROM public.nivel
+           WHERE id_establecimiento = $1
+           ORDER BY id_nivel ASC`
+        : `SELECT id_nivel, nombre, nombre_corto
+           FROM public.nivel
+           ORDER BY id_nivel ASC`;
+
+      const resNiveles = await client.query(sqlNiveles, idEstablecimiento ? [idEstablecimiento] : []);
+      for (const n of resNiveles.rows) {
+        const idN = Number(n.id_nivel);
+        const desc = `${n.nombre || ''} ${n.nombre_corto || ''}`.toLowerCase().trim();
+        if (
+          idNivelInicial === null &&
+          (desc.includes('inicial') || desc.includes('jardin') || desc.includes('jardín') || desc.includes('maternal') || desc.includes('sala') || desc === 'ni' || desc === 'ei')
+        ) {
+          idNivelInicial = idN;
+        }
+        if (
+          idNivelPrimario === null &&
+          (desc.includes('primario') || desc.includes('primaria') || desc === 'np' || desc === 'ep')
+        ) {
+          idNivelPrimario = idN;
+        }
+      }
+    } catch (eNiveles) {
+      console.error("Error al consultar nivel:", eNiveles);
+    }
+
+    const nivelInicialObjetivo = idNivelInicial;
+    const nivelPrimarioObjetivo = idNivelPrimario;
+
+    console.log('GenerarPagos debug:', {
+      idEstablecimiento,
+      nivelInicialObjetivo,
+      nivelPrimarioObjetivo,
+      primerItem: listaItems[0]
+    });
+
+    // 3. Resolver cargos desde cargo_cuenta_corriente (tabla global sin id_establecimiento)
+    let idCargoInscripcion = null;
+    let idCargoMateriales = null;
+    try {
+      const resCargos = await client.query(`
+        SELECT id_cargo_cuenta_corriente, nombre, nombre_corto, observaciones
+        FROM public.cargo_cuenta_corriente
+        ORDER BY id_cargo_cuenta_corriente ASC
+      `);
+      for (const c of resCargos.rows) {
+        const idC = Number(c.id_cargo_cuenta_corriente);
+        const texto = `${c.nombre || ''} ${c.nombre_corto || ''} ${c.observaciones || ''}`.toLowerCase();
+        if (idCargoInscripcion === null && texto.includes('inscripci')) {
+          idCargoInscripcion = idC;
+        }
+        if (idCargoMateriales === null && texto.includes('material')) {
+          idCargoMateriales = idC;
+        }
+      }
+    } catch (eCargos) {
+      console.error("Error al consultar cargo_cuenta_corriente:", eCargos);
+    }
+
+    if (idCargoInscripcion === null) idCargoInscripcion = 1;
+    if (idCargoMateriales === null) idCargoMateriales = 3;
+
+    const checkDeudaQuery = `
+      SELECT 1 
+      FROM transaccion_cuenta_corriente tcc
+      INNER JOIN alumno_cuenta_corriente acc ON acc.id_alumno_cc = tcc.id_alumno_cc
+      WHERE acc.id_alumno = $1
+        AND acc.id_cargo_cuenta_corriente <> $2::int
+      GROUP BY acc.id_alumno
+      HAVING SUM(tcc.importe) > 0
+      LIMIT 1;
+    `;
+
     const valorRawDeuda = paramsMap['valida_cuotas_impagas_pago_inscripcion'] || 'N';
     const validaParametroDeuda = ['S', 'SI', 'TRUE', '1'].includes(String(valorRawDeuda).toUpperCase());
-
-    // Set para rastrear alumnos que procesan inscripción en esta misma ejecución
     const alumnosInscritosEnEsteProceso = new Set();
 
     for (const item of listaItems) {
+      const idEstItem = item.id_establecimiento || item.identidadeducativa || idEstablecimiento || null;
       const idCargo = Number(item.id_cargo_cuenta_corriente);
       const descCargo = String(item.descripcion || '').toLowerCase();
-      const esInscripcion = idCargo === 1 || descCargo.includes('inscripci');
+      const esInscripcion = idCargo === idCargoInscripcion || descCargo.includes('inscripci');
+      const esMateriales = idCargo === idCargoMateriales || descCargo.includes('material');
 
-      // Obtener datos del alumno
       const resDatosAlumno = await client.query(obtenerAlumnoQuery, [item.id_alumno]);
       const infoAlumno = resDatosAlumno.rows[0] || {
         apellidos: 'Alumno',
@@ -2090,20 +2098,115 @@ async GenerarPagos(objeto) {
         numero_documento: ''
       };
 
-      // Materiales solo aplica a Nivel Inicial
-      if (idCargo === 3 && Number(item.id_nivel) !== 1) {
-        noGenerados++;
-        detallesNoGenerados.push({
-          ...infoAlumno,
-          motivo: 'El cargo de Materiales solo aplica a Nivel Inicial'
-        });
-        continue;
+      // Resolver nivel efectivo sin mezclar IDs de otro establecimiento
+      let idNivelEfectivo = null;
+
+      // 1. Si el texto del nivel indica explícitamente Nivel Inicial y existe nivelInicialObjetivo
+      const textoNivelItem = `${item.nivel || ''} ${item.nombre_nivel || ''}`.toLowerCase().trim();
+      if (
+        nivelInicialObjetivo &&
+        (textoNivelItem.includes('inicial') || textoNivelItem.includes('jardin') || textoNivelItem.includes('jardín') || textoNivelItem.includes('maternal'))
+      ) {
+        idNivelEfectivo = nivelInicialObjetivo;
       }
 
-      // 3. VALIDACIÓN DE DUPLICIDAD INTELIGENTE DE INSCRIPCIÓN
+      // 2. Si viene id_grado, consultamos su id_nivel en public.grado
+      if (!idNivelEfectivo && item.id_grado) {
+        const resGradoItem = await client.query(
+          `SELECT g.id_nivel
+           FROM public.grado g
+           WHERE g.id_grado = $1
+             AND ($2::int IS NULL OR g.id_establecimiento = $2::int)
+           LIMIT 1`,
+          [Number(item.id_grado), idEstItem ? Number(idEstItem) : null]
+        );
+        if (resGradoItem.rows[0]?.id_nivel) {
+          idNivelEfectivo = Number(resGradoItem.rows[0].id_nivel);
+        }
+      }
+
+      // 3. Si no, buscamos en alumno_datos_cursada priorizando el año del ítem y el establecimiento
+      if (!idNivelEfectivo) {
+        const resCursadaNivel = await client.query(
+          `SELECT g.id_nivel
+           FROM public.alumno_datos_cursada adc
+           INNER JOIN public.grado g ON g.id_grado = adc.id_grado
+           INNER JOIN public.alumno a ON a.id_alumno = adc.id_alumno
+           LEFT JOIN public.anio an ON an.id_anio = $2
+           WHERE adc.id_alumno = $1
+             AND ($3::int IS NULL OR a.id_establecimiento = $3::int)
+             AND ($3::int IS NULL OR g.id_establecimiento = $3::int)
+           ORDER BY
+             CASE
+               WHEN $2 IS NOT NULL AND (
+                 adc.anio_cursada::text = $2::text
+                 OR (an.anio IS NOT NULL AND adc.anio_cursada::text = an.anio::text)
+               ) THEN 0
+               ELSE 1
+             END ASC,
+             adc.id_alumno_dato_cursada DESC
+           LIMIT 1`,
+          [
+            Number(item.id_alumno),
+            item.id_anio ?? null,
+            idEstItem ? Number(idEstItem) : null
+          ]
+        );
+        if (resCursadaNivel.rows[0]?.id_nivel) {
+          idNivelEfectivo = Number(resCursadaNivel.rows[0].id_nivel);
+        }
+      }
+
+      // 4. Último recurso: item.id_nivel solo si pertenece al establecimiento
+      if (!idNivelEfectivo && item.id_nivel) {
+        const resNivelEst = await client.query(
+          `SELECT id_nivel
+           FROM public.nivel
+           WHERE id_nivel = $1
+             AND ($2::int IS NULL OR id_establecimiento = $2::int)
+           LIMIT 1`,
+          [Number(item.id_nivel), idEstItem ? Number(idEstItem) : null]
+        );
+        if (resNivelEst.rows[0]?.id_nivel) {
+          idNivelEfectivo = Number(resNivelEst.rows[0].id_nivel);
+        }
+      }
+
+      console.log('DEBUG NIVEL MATERIALES:', {
+        id_alumno: item.id_alumno,
+        idEstItem,
+        item_id_grado: item.id_grado,
+        item_id_nivel: item.id_nivel,
+        item_nivel: item.nivel,
+        item_grado: item.grado,
+        idNivelEfectivo,
+        nivelInicialObjetivo
+      });
+
+      // Materiales solo aplica a Nivel Inicial del establecimiento
+      if (esMateriales) {
+        if (!nivelInicialObjetivo) {
+          noGenerados++;
+          detallesNoGenerados.push({
+            ...infoAlumno,
+            motivo: 'No se encontró un Nivel Inicial configurado para el establecimiento'
+          });
+          continue;
+        }
+
+        if (idNivelEfectivo !== nivelInicialObjetivo) {
+          noGenerados++;
+          detallesNoGenerados.push({
+            ...infoAlumno,
+            motivo: 'El cargo de Materiales solo aplica a Nivel Inicial'
+          });
+          continue;
+        }
+      }
+
+      // Validación de duplicidad
       if (esInscripcion) {
         if (!alumnosInscritosEnEsteProceso.has(item.id_alumno)) {
-          // Si es la primera cuota de este alumno en la corrida, verificamos si YA tiene cualquier inscripción previa en el año
           const inscripcionPrevia = await client.query(
             `SELECT 1 FROM alumno_cuenta_corriente 
              WHERE id_alumno = $1 
@@ -2124,7 +2227,6 @@ async GenerarPagos(objeto) {
 
           alumnosInscritosEnEsteProceso.add(item.id_alumno);
         } else {
-          // Si es la cuota 2/3 o 3/3 de la MISMA corrida, validamos solo que no esté duplicada la cuota exacta
           const existeExacto = await client.query(
             `SELECT 1 FROM alumno_cuenta_corriente 
              WHERE id_alumno = $1 
@@ -2144,17 +2246,16 @@ async GenerarPagos(objeto) {
           }
         }
       } else {
-        // Validación estándar para Cuotas Mensuales o Materiales
         const existeCargo = await client.query(
           `SELECT 1 FROM alumno_cuenta_corriente 
            WHERE id_alumno = $1 
              AND id_cargo_cuenta_corriente = $2 
              AND (
-               ($2 = 3 AND descripcion = $4) 
-               OR ($2 <> 3 AND cuota = $3)
+               ($5::boolean AND descripcion = $4) 
+               OR (NOT $5::boolean AND cuota = $3)
              ) 
            LIMIT 1;`,
-          [item.id_alumno, idCargo, item.cuota || null, item.descripcion || null]
+          [item.id_alumno, idCargo, item.cuota || null, item.descripcion || null, esMateriales]
         );
 
         if (existeCargo.rows.length > 0) {
@@ -2167,66 +2268,112 @@ async GenerarPagos(objeto) {
         }
       }
 
-      // 4. LÓGICA DE INSCRIPCIÓN Y PROYECCIÓN DE GRADO
+      // Lógica de inscripción y proyección de grado
       if (esInscripcion) {
-        let idGradoActual = item.id_grado || null;
+        let registrosCursada = [];
         try {
-          const resCursada = await client.query(`
-            SELECT id_grado 
-            FROM alumno_datos_cursada 
-            WHERE id_alumno = $1 
-            ORDER BY id_alumno_dato_cursada DESC 
-            LIMIT 1
+          const resCursadas = await client.query(`
+            SELECT id_grado, anio_cursada
+            FROM alumno_datos_cursada
+            WHERE id_alumno = $1
+            ORDER BY id_alumno_dato_cursada DESC
           `, [item.id_alumno]);
-
-          if (resCursada.rows.length > 0 && resCursada.rows[0].id_grado) {
-            idGradoActual = resCursada.rows[0].id_grado;
-          }
+          registrosCursada = resCursadas.rows || [];
         } catch (eCursada) {
-          // Fallback
+          console.error("Error al consultar alumno_datos_cursada:", eCursada);
         }
 
-        let idGradoSiguiente = null;
-        let idNivelSiguiente = null;
+        let anioObjetivoStr = item.anio ? String(item.anio).trim() : '';
+        if (!anioObjetivoStr && item.id_anio) {
+          try {
+            const resAnio = await client.query(
+              `SELECT anio FROM anio WHERE id_anio = $1 LIMIT 1`,
+              [item.id_anio]
+            );
+            if (resAnio.rows[0]?.anio !== undefined && resAnio.rows[0]?.anio !== null) {
+              anioObjetivoStr = String(resAnio.rows[0].anio).trim();
+            }
+          } catch (eAnio) {
+            // Fallback
+          }
+        }
 
-        if (idGradoActual) {
-          const resGrado = await client.query(`
-            SELECT id_grado_siguiente, id_nivel 
-            FROM grado 
-            WHERE id_grado = $1 
-            LIMIT 1
-          `, [idGradoActual]);
+        const esRegistroDelAnioObjetivo = (reg) => {
+          const valCursada = reg?.anio_cursada !== undefined && reg?.anio_cursada !== null
+            ? String(reg.anio_cursada).trim()
+            : '';
+          if (!valCursada) return false;
+          const coincideIdAnio = item.id_anio && valCursada === String(item.id_anio).trim();
+          const coincideAnioNum = anioObjetivoStr && valCursada === anioObjetivoStr;
+          return Boolean(coincideIdAnio || coincideAnioNum);
+        };
 
-          if (resGrado.rows.length > 0) {
-            idGradoSiguiente = resGrado.rows[0].id_grado_siguiente;
+        const cursadaAnioObjetivo = registrosCursada.find(esRegistroDelAnioObjetivo);
+        const tieneRegistrosOtrosAnios = registrosCursada.some((r) => !esRegistroDelAnioObjetivo(r));
 
-            if (idGradoSiguiente && Number(idGradoSiguiente) > 0) {
-              const resGradoSig = await client.query(`
-                SELECT id_nivel 
-                FROM grado 
-                WHERE id_grado = $1 
-                LIMIT 1
-              `, [idGradoSiguiente]);
+        let idNivelCorrespondiente = null;
 
-              if (resGradoSig.rows.length > 0) {
-                idNivelSiguiente = Number(resGradoSig.rows[0].id_nivel);
-              }
+        if (cursadaAnioObjetivo) {
+          const idGradoObjetivo = cursadaAnioObjetivo.id_grado || item.id_grado || null;
+          if (idGradoObjetivo) {
+            const resGradoObj = await client.query(`
+              SELECT id_nivel
+              FROM grado
+              WHERE id_grado = $1
+              LIMIT 1
+            `, [idGradoObjetivo]);
+
+            if (resGradoObj.rows.length > 0 && resGradoObj.rows[0].id_nivel) {
+              idNivelCorrespondiente = Number(resGradoObj.rows[0].id_nivel);
             }
           }
-        }
-
-        // Si id_grado_siguiente es NULL o 0 -> El alumno es EGRESADO
-        if (!idGradoSiguiente || Number(idGradoSiguiente) === 0) {
+        } else if (!tieneRegistrosOtrosAnios) {
           noGenerados++;
           detallesNoGenerados.push({
             ...infoAlumno,
-            motivo: 'El alumno no se le generó inscripción porque ya es egresado este año'
+            motivo: `No se generó el cargo porque al ingresante le falta el registro de cursada para el año ${anioObjetivoStr || item.anio || item.id_anio}`
           });
           continue;
+        } else {
+          const idGradoActual = (registrosCursada[0] && registrosCursada[0].id_grado) || item.id_grado || null;
+          let idGradoSiguiente = null;
+
+          if (idGradoActual) {
+            const resGrado = await client.query(`
+              SELECT id_grado_siguiente, id_nivel 
+              FROM grado 
+              WHERE id_grado = $1 
+              LIMIT 1
+            `, [idGradoActual]);
+
+            if (resGrado.rows.length > 0) {
+              idGradoSiguiente = resGrado.rows[0].id_grado_siguiente;
+              if (idGradoSiguiente && Number(idGradoSiguiente) > 0) {
+                const resGradoSig = await client.query(`
+                  SELECT id_nivel 
+                  FROM grado 
+                  WHERE id_grado = $1 
+                  LIMIT 1
+                `, [idGradoSiguiente]);
+
+                if (resGradoSig.rows.length > 0) {
+                  idNivelCorrespondiente = Number(resGradoSig.rows[0].id_nivel);
+                }
+              }
+            }
+          }
+
+          if (!idGradoSiguiente || Number(idGradoSiguiente) === 0) {
+            noGenerados++;
+            detallesNoGenerados.push({
+              ...infoAlumno,
+              motivo: 'El alumno no se le generó inscripción porque ya es egresado este año'
+            });
+            continue;
+          }
         }
 
-        // Asignación de importes dinámicos para 1, 2 o 3 cuotas
-        if (idNivelSiguiente === 2) { // Nivel Primario
+        if (idNivelCorrespondiente === nivelPrimarioObjetivo) {
           if (descCargo.includes('1/2') || descCargo.includes('1/3')) {
             item.importe = Number(paramsMap['importe_cuota_uno_nivel_primario'] || item.importe);
           } else if (descCargo.includes('2/2') || descCargo.includes('2/3')) {
@@ -2236,7 +2383,7 @@ async GenerarPagos(objeto) {
           } else {
             item.importe = Number(paramsMap['importe_inscripcion_primario'] || item.importe);
           }
-        } else if (idNivelSiguiente === 1) { // Nivel Inicial
+        } else if (idNivelCorrespondiente === nivelInicialObjetivo) {
           if (descCargo.includes('1/2') || descCargo.includes('1/3')) {
             item.importe = Number(paramsMap['importe_cuota_uno_nivel_inicial'] || item.importe);
           } else if (descCargo.includes('2/2') || descCargo.includes('2/3')) {
@@ -2248,9 +2395,8 @@ async GenerarPagos(objeto) {
           }
         }
 
-        // Validar cuotas impagas en otros cargos
         if (validaParametroDeuda) {
-          const tieneDeuda = await client.query(checkDeudaQuery, [item.id_alumno]);
+          const tieneDeuda = await client.query(checkDeudaQuery, [item.id_alumno, idCargoInscripcion]);
           if (tieneDeuda.rows.length > 0) {
             noGenerados++;
             detallesNoGenerados.push({
@@ -2261,7 +2407,6 @@ async GenerarPagos(objeto) {
           }
         }
       } else {
-        // Exige datos de cursada cargados en el año lectivo
         const existeAnio = await client.query(obtenerAnioCursado, [item.id_alumno, item.id_anio]);
         if (existeAnio.rowCount === 0) {
           noGenerados++;
@@ -2273,12 +2418,17 @@ async GenerarPagos(objeto) {
         }
       }
 
-      // 5. Inserción en alumno_cuenta_corriente
+      const cuotaValor =
+        item.cuota ||
+        item.numero_cuota ||
+        item.nro_cuota ||
+        (item.anio ? `${item.numero_cuota || 1}/${item.anio}` : '1');
+
       const valores1 = [
         item.id_alumno,
         usuarioSistema,
         item.fecha,
-        item.cuota || null,
+        String(cuotaValor),
         item.descripcion,
         item.id_cargo_cuenta_corriente,
         item.importe || 0,
@@ -2287,7 +2437,6 @@ async GenerarPagos(objeto) {
       const res1 = await client.query(query1, valores1);
       const idAlumnoCc = res1.rows[0].id_alumno_cc;
 
-      // 6. Inserción en transaccion_cuenta_corriente
       const valores2 = [
         idAlumnoCc, item.fecha, 1, item.importe || 0, null, null,
         usuarioSistema, item.fecha, null, null, null, null, null,
@@ -2297,14 +2446,307 @@ async GenerarPagos(objeto) {
       await client.query(query2, valores2);
 
       detallesGenerados.push({
+        id_alumno: item.id_alumno,
         ...infoAlumno,
         descripcion: item.descripcion
       });
-      
+
       generados++;
     }
 
     await client.query("COMMIT");
+
+    // Envío de correo posterior al COMMIT
+    const esParametroHabilitado = (nombreParametro, defaultValue = false) => {
+      const raw = paramsMap[nombreParametro];
+      if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return defaultValue;
+      }
+      return ['S', 'SI', 'TRUE', '1'].includes(String(raw).trim().toUpperCase());
+    };
+
+    const enviaNotifAlGenerarCargo = esParametroHabilitado('envia_notif_al_generar_cargo', false);
+    const enviaDetalleDeudaEnCorreo = esParametroHabilitado('envia_detalle_deuda_en_correo', false);
+    const enviaFormaPagoEnCorreo = esParametroHabilitado('envia_forma_pago_en_correo', false);
+
+    const esEmailValido = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+
+    async function obtenerCorreosAlumnoYAllegados(dbClient, idAlumno) {
+      const sql = `
+        SELECT DISTINCT LOWER(TRIM(p.correo_electronico)) AS correo
+        FROM public.alumno a
+        LEFT JOIN public.persona_allegado pa
+          ON pa.id_alumno = a.id_alumno
+         AND UPPER(TRIM(COALESCE(pa.activo::text, 'S'))) = 'S'
+        INNER JOIN public.persona p
+          ON p.id_persona = a.id_persona
+          OR p.id_persona = pa.id_persona
+        WHERE a.id_alumno = $1
+          AND UPPER(TRIM(COALESCE(p.activo::text, 'S'))) = 'S'
+          AND UPPER(TRIM(COALESCE(p.recibe_notif_x_correo::text, ''))) = 'S'
+          AND p.correo_electronico IS NOT NULL
+          AND TRIM(p.correo_electronico) <> ''
+      `;
+      const { rows } = await dbClient.query(sql, [Number(idAlumno)]);
+      return rows
+        .map((r) => String(r.correo || '').trim().toLowerCase())
+        .filter((mail) => esEmailValido(mail));
+    }
+
+    const construirLogoHtml = (logoRaw, nombreEscuela) => {
+      if (!logoRaw) return '';
+      const limpio = String(logoRaw).trim();
+      if (!limpio) return '';
+
+      let srcLogo = limpio;
+      if (!limpio.startsWith('http://') && !limpio.startsWith('https://') && !limpio.startsWith('data:image/')) {
+        const sinEspacios = limpio.replace(/\s+/g, '');
+        const esBase64 = /^[A-Za-z0-9+/=]+$/.test(sinEspacios) && sinEspacios.length > 100;
+        if (esBase64) {
+          srcLogo = `data:image/png;base64,${sinEspacios}`;
+        } else {
+          const baseApi = String(process.env.REACT_APP_API_URL || process.env.API_URL || '').replace(/\/+$/, '');
+          const rutaRelativa = limpio.startsWith('/') ? limpio : `/${limpio}`;
+          srcLogo = baseApi ? `${baseApi}${rutaRelativa}` : rutaRelativa;
+        }
+      }
+
+      return `
+        <img
+          src="${srcLogo}"
+          alt="Logo ${nombreEscuela || 'Institución'}"
+          style="max-height: 54px; max-width: 140px; object-fit: contain; display: block; border-radius: 6px; background: #ffffff; padding: 4px;"
+        />
+      `;
+    };
+
+    if (enviaNotifAlGenerarCargo && generados > 0) {
+      let nombreEscuela = 'Institución Educativa';
+      let logoEscuelaHtml = '';
+      if (idEstablecimiento) {
+        try {
+          const resEscuela = await pool.query(
+            `SELECT entidadeducativa, logo FROM public.entidades_educativas WHERE identidadeducativa = $1 LIMIT 1`,
+            [Number(idEstablecimiento)]
+          );
+          if (resEscuela.rows[0]) {
+            nombreEscuela = resEscuela.rows[0].entidadeducativa || nombreEscuela;
+            logoEscuelaHtml = construirLogoHtml(resEscuela.rows[0].logo, nombreEscuela);
+          }
+        } catch (errEscuela) {
+          console.error('Error al consultar datos de la escuela para el correo:', errEscuela);
+        }
+      }
+
+      const porCorreo = new Map(); // correo -> array de cargos generados para ese destinatario
+
+      for (const itemGen of detallesGenerados) {
+        if (!itemGen.id_alumno) continue;
+        const correos = await obtenerCorreosAlumnoYAllegados(pool, itemGen.id_alumno);
+        for (const correo of correos) {
+          if (!porCorreo.has(correo)) porCorreo.set(correo, []);
+          porCorreo.get(correo).push(itemGen);
+        }
+      }
+
+      let formasPagoHtml = '';
+      if (enviaFormaPagoEnCorreo) {
+        try {
+          const sqlMedios = `
+            SELECT *
+            FROM medio_pago
+            WHERE UPPER(TRIM(COALESCE(se_muestra_alta_manual::text, ''))) = 'S'
+            ORDER BY 1 ASC;
+          `;
+          const resMedios = await pool.query(sqlMedios);
+          const mediosHabilitados = resMedios.rows || [];
+
+          if (mediosHabilitados.length > 0) {
+            const itemsMedios = mediosHabilitados
+              .map((m) => {
+                const nombreMedio = m.nombre || m.descripcion || m.medio_pago || 'Medio de pago';
+                const detalleExtra = m.cbu || m.alias || m.detalle || m.observaciones || '';
+                return detalleExtra
+                  ? `<li style="margin-bottom: 6px; color: #1e293b;"><strong style="color: #1e3a8a;">${nombreMedio}:</strong> ${detalleExtra}</li>`
+                  : `<li style="margin-bottom: 6px; color: #1e293b;"><strong style="color: #1e3a8a;">${nombreMedio}</strong></li>`;
+              })
+              .join('');
+
+            formasPagoHtml = `
+              <div style="margin-top: 18px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #2563eb; border-radius: 8px; padding: 14px 16px;">
+                <h3 style="margin: 0 0 8px 0; font-size: 15px; color: #1e3a8a;">Formas de pago habilitadas</h3>
+                <ul style="margin: 0; padding-left: 18px; font-size: 13px;">${itemsMedios}</ul>
+              </div>
+            `;
+          }
+        } catch (errMedios) {
+          console.error('Error al consultar formas de pago para el correo:', errMedios);
+        }
+      }
+
+      const sqlDeudaAlumno = `
+        SELECT 
+            x.anio,
+            x.mes,
+            x.cuota,
+            x.descripcion_cuota,
+            x.importe,
+            x.importe_pagado,
+            x.saldo_periodo AS importe_adeudado,
+            x.estado
+        FROM public.fn_obtener_listado(
+            'SALDO_POR_ANIO_MES',
+            jsonb_build_object(
+                'alumno_id', $1::int,
+                'solo_deudores', true
+            )
+        ) AS f(data)
+        CROSS JOIN LATERAL jsonb_to_record(f.data) AS x(
+            anio INT,
+            mes INT,
+            alumno_id INT,
+            legajo TEXT,
+            alumno_nombre TEXT,
+            documento TEXT,
+            grado TEXT,
+            id_alumno_cc INT,
+            cuota TEXT,
+            descripcion_cuota TEXT,
+            importe NUMERIC,
+            importe_pagado NUMERIC,
+            saldo_periodo NUMERIC,
+            estado TEXT
+        )
+        WHERE x.importe_pagado = 0
+        ORDER BY x.anio, x.mes;
+      `;
+
+      for (const [correoDestino, cargosAlumno] of porCorreo.entries()) {
+        if (!correoDestino || !cargosAlumno || cargosAlumno.length === 0) continue;
+
+        const itemsCargosHtml = cargosAlumno
+          .map(
+            (d) => `
+              <li style="margin-bottom: 6px; color: #1f2937;">
+                <strong>${d.apellidos}, ${d.nombres}</strong>
+                <span style="color: #4b5563;">(${d.tipo_documento || 'DNI'}: ${d.numero_documento || '-'})</span>
+                — <span style="color: #0f766e; font-weight: 600;">${d.descripcion}</span>
+              </li>
+            `
+          )
+          .join('');
+
+        let seccionDeudaHtml = '';
+        if (enviaDetalleDeudaEnCorreo) {
+          const alumnosUnicos = [];
+          const vistos = new Set();
+          for (const d of cargosAlumno) {
+            if (d.id_alumno && !vistos.has(d.id_alumno)) {
+              vistos.add(d.id_alumno);
+              alumnosUnicos.push(d);
+            }
+          }
+
+          let detalleHtml = '';
+          for (const alum of alumnosUnicos) {
+            const resDeuda = await pool.query(sqlDeudaAlumno, [Number(alum.id_alumno)]);
+            const cuotasDebe = resDeuda.rows || [];
+
+            if (cuotasDebe.length === 0) {
+              detalleHtml += `
+                <div style="margin-bottom: 12px; padding: 10px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+                  <div style="font-weight: 600; color: #166534;">
+                    ${alum.apellidos}, ${alum.nombres} <span style="font-weight: 400;">(${alum.tipo_documento || 'DNI'}: ${alum.numero_documento || '-'})</span>
+                  </div>
+                  <p style="margin: 4px 0 0 0; font-size: 13px; color: #15803d;">Sin cuotas impagas registradas.</p>
+                </div>
+              `;
+            } else {
+              const itemsCuotas = cuotasDebe
+                .map((c) => {
+                  const concepto = c.descripcion_cuota || c.cuota || `Mes ${c.mes}/${c.anio}`;
+                  const saldo = Number(c.importe_adeudado ?? c.importe ?? 0).toFixed(2);
+                  const cuotaLimpia = String(c.cuota ?? '').trim();
+                  const descLimpia = String(c.descripcion_cuota ?? c.descripcion ?? '').trim();
+                  const codigoCuota = cuotaLimpia
+                    ? cuotaLimpia
+                    : (descLimpia ? descLimpia.slice(0, 3).toUpperCase() : '-');
+
+                  return `
+                    <li style="margin-bottom: 5px; color: #7f1d1d;">
+                      <span>${concepto}</span>
+                      <span style="color: #991b1b;">(${codigoCuota})</span> —
+                      <strong style="color: #b91c1c;">Adeuda: $${saldo}</strong>
+                      <span style="font-size: 12px; color: #9a3412;">(${c.estado || 'Impaga'})</span>
+                    </li>
+                  `;
+                })
+                .join('');
+
+              detalleHtml += `
+                <div style="margin-bottom: 12px; padding: 10px 12px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px;">
+                  <div style="font-weight: 600; color: #991b1b; margin-bottom: 4px;">
+                    ${alum.apellidos}, ${alum.nombres} <span style="font-weight: 400; color: #7f1d1d;">(${alum.tipo_documento || 'DNI'}: ${alum.numero_documento || '-'})</span>
+                  </div>
+                  <ul style="margin: 4px 0 0 0; padding-left: 18px; font-size: 13px;">${itemsCuotas}</ul>
+                </div>
+              `;
+            }
+          }
+
+          seccionDeudaHtml = `
+            <div style="margin-top: 18px; background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #d97706; border-radius: 8px; padding: 14px 16px;">
+              <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #92400e;">Detalle de cuotas adeudadas</h3>
+              ${detalleHtml}
+            </div>
+          `;
+        }
+
+        const encabezadoHtml = `
+          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #1e3a8a; color: #ffffff;">
+            <tr>
+              ${logoEscuelaHtml ? `<td style="padding: 16px 12px 16px 20px; vertical-align: middle; width: 90px;">${logoEscuelaHtml}</td>` : ''}
+              <td style="padding: 16px 20px 16px ${logoEscuelaHtml ? '6px' : '20px'}; vertical-align: middle;">
+                <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: #bfdbfe;">${nombreEscuela}</div>
+                <h1 style="margin: 2px 0 0 0; font-size: 20px; font-weight: 700; color: #ffffff;">Aviso de generación de cargos</h1>
+              </td>
+            </tr>
+          </table>
+        `;
+
+        const htmlCorreo = `
+          <div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden;">
+            ${encabezadoHtml}
+
+            <div style="padding: 20px;">
+              <div style="background: #f0fdfa; border: 1px solid #99f6e4; border-left: 4px solid #0d9488; border-radius: 8px; padding: 14px 16px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                  <h3 style="margin: 0; font-size: 15px; color: #0f766e;">Cargos generados</h3>
+                  <span style="background: #ccfbf1; color: #115e59; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px;">
+                    Cantidad: ${cargosAlumno.length}
+                  </span>
+                </div>
+                <ul style="margin: 0; padding-left: 18px; font-size: 13px;">${itemsCargosHtml}</ul>
+              </div>
+
+              ${seccionDeudaHtml}
+              ${formasPagoHtml}
+            </div>
+
+            <div style="background: #f3f4f6; padding: 12px 20px; font-size: 12px; color: #6b7280; text-align: center; border-top: 1px solid #e5e7eb;">
+              Mensaje automático generado por ${nombreEscuela}
+            </div>
+          </div>
+        `;
+
+        try {
+          await enviarMail(null, 'cuevabros@gmail.com', `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
+          //await enviarMail(null, correoDestino, `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
+        } catch (errMail) {
+          console.error(`Error al enviar correo a ${correoDestino} en GenerarPagos:`, errMail);
+        }
+      }
+    }
 
     return {
       exito: true,
@@ -2312,8 +2754,8 @@ async GenerarPagos(objeto) {
       detallesGenerados,
       detallesNoGenerados
     };
-
   } catch (error) {
+    console.error("Error en GenerarPagos:", error.message, error);
     await client.query("ROLLBACK");
     console.error("Error en GenerarPagos:", error);
     throw error;
@@ -2321,6 +2763,7 @@ async GenerarPagos(objeto) {
     client.release();
   }
 }
+
 
 
 
@@ -4264,9 +4707,8 @@ async CrearUsuarioEnMasa(objeto) {
   }
 
 
- async createEscuela(objeto) {
-  //console.log(objeto)
-  
+ 
+async createEscuela(objeto) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -4281,6 +4723,8 @@ async CrearUsuarioEnMasa(objeto) {
     const pais = String(objeto.pais || "").trim() || null;
     const cue = String(objeto.cue || "").trim() || null;
     const correo = String(objeto.correo || "").trim() || null;
+    const claveAplicacionRaw = String(objeto.clave_aplicacion_email || "").replace(/\s+/g, "").trim() || null;
+    const claveAplicacionEmail = claveAplicacionRaw ? cifrarClaveEmail(claveAplicacionRaw) : null;
     const apoderado = String(objeto.apoderado || "").trim() || null;
     const cuit = String(objeto.cuit || "").trim() || null;
     const logo = objeto.logo || null;
@@ -4343,9 +4787,9 @@ async CrearUsuarioEnMasa(objeto) {
       `INSERT INTO entidades_educativas (
          entidadeducativa, direccion, numero, telefono,
          localidad, provincia, departamento, pais,
-         cue, correo, apoderado, cuit, logo, cp
+         cue, correo, clave_aplicacion_email, apoderado, cuit, logo, cp
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
        RETURNING *`,
       [
         entidadeducativa,
@@ -4358,6 +4802,7 @@ async CrearUsuarioEnMasa(objeto) {
         pais,
         cue,
         correo,
+        claveAplicacionEmail,
         apoderado,
         cuit,
         logo,
@@ -4392,6 +4837,8 @@ async actualizarEscuela(objeto) {
     const pais = String(objeto.pais || "").trim() || null;
     const cue = String(objeto.cue || "").trim() || null;
     const correo = String(objeto.correo || "").trim() || null;
+    const claveNuevaRaw = String(objeto.clave_aplicacion_email || "").replace(/\s+/g, "").trim() || null;
+    const claveAplicacionEmail = claveNuevaRaw ? cifrarClaveEmail(claveNuevaRaw) : null;
     const apoderado = String(objeto.apoderado || "").trim() || null;
     const cuit = String(objeto.cuit || "").trim() || null;
     const logo = objeto.logo || null;
@@ -4468,11 +4915,12 @@ async actualizarEscuela(objeto) {
            pais = $7,
            cue = $8,
            correo = $9,
-           apoderado = $10,
-           cuit = $11,
-           logo = $12,
-           cp = $13
-       WHERE identidadeducativa = $14
+           clave_aplicacion_email = COALESCE($10, clave_aplicacion_email),
+           apoderado = $11,
+           cuit = $12,
+           logo = $13,
+           cp = $14
+       WHERE identidadeducativa = $15
        RETURNING *`,
       [
         entidadeducativa,
@@ -4484,6 +4932,7 @@ async actualizarEscuela(objeto) {
         pais,
         cue,
         correo,
+        claveAplicacionEmail,
         apoderado,
         cuit,
         logo,
@@ -4506,7 +4955,6 @@ async actualizarEscuela(objeto) {
     client.release();
   }
 }
-
 
 async eliminarEscuela(id) {
   //console.log(objeto)
