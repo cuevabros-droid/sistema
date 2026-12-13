@@ -204,9 +204,6 @@ try {
 
 
 async function controllerGenerarPagos({ user, body }, res) {
-  //const [envia_notif_al_generar_cargo, setValor_envia_notif_al_generar_cargo] = useState(null); EN BACKEND NOTIFICACIONES CORREO
-  //const [envia_detalle_deuda_en_correo, setValor_envia_detalle_deuda_en_correo] = useState(null); EN BACKEND NOTIFICACIONES CORREO
-  //const [envia_forma_pago_en_correo, setValor_envia_notif_al_generar_cargo] = useState(null); EN BACKEND NOTIFICACIONES CORREO
 
     try {
         body.usuario_sistema = user.usuario;
