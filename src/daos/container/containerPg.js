@@ -2702,6 +2702,16 @@ async GenerarPagos(objeto) {
           `;
         }
 
+          const SeccionPaginaHtml = `
+            <div style="margin-top: 18px; background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #d97706; border-radius: 8px; padding: 14px 16px;">
+              <h3 style="margin: 0 0 10px 0; font-size: 15px; color: #0e2d92;">Acceso al Sistema</h3>
+              <h5 style="margin: 0 0 10px 0; font-size: 15px; color: #0e2d92;">https://gestion.escuelasagradafamilia.com.ar</h5>
+              <h5 style="margin: 0 0 10px 0; font-size: 15px; color: #0e2d92;">Usuario: DNI</h5>
+              <h5 style="margin: 0 0 10px 0; font-size: 15px; color: #0e2d92;">Clave: DNI</h5>
+              <h5 style="margin: 0 0 10px 0; font-size: 15px; color: #0e2d92;">NOTA: Una vez que ingrese al Sistema, debe cambiar su clave</h5>
+            </div>
+          `;
+
         const encabezadoHtml = `
           <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #1e3a8a; color: #ffffff;">
             <tr>
@@ -2731,6 +2741,7 @@ async GenerarPagos(objeto) {
 
               ${seccionDeudaHtml}
               ${formasPagoHtml}
+              ${SeccionPaginaHtml}   
             </div>
 
             <div style="background: #f3f4f6; padding: 12px 20px; font-size: 12px; color: #6b7280; text-align: center; border-top: 1px solid #e5e7eb;">
