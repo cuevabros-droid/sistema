@@ -856,6 +856,8 @@ async getSaldosPorAlumno(id) {
         CONCAT(p.apellidos, ' ', p.nombres) AS NombreAlumno, 
         a.legajo,
         MAX(a.direccion_calle) || ' ' || MAX(a.direccion_numero) AS direccion_alumno,
+        MAX(a.direccion_piso) AS direccion_piso,
+        MAX(a.direccion_depto) AS direccion_depto,
         MAX(tcc.numero_comprobante) AS numero_comprobante, 
         MAX(tcc.numero_lote) AS numero_lote, 
         MAX(tcc.numero_autorizacion) AS numero_autorizacion, 
@@ -1878,6 +1880,104 @@ async generarArchivoDebito(idEstablecimiento = null) {
     }
   }
 
+  async createPagoCuota(objeto) {
+    const query = `
+INSERT INTO transaccion_cuenta_corriente (
+    id_alumno_cc,
+    fecha_transaccion,
+    id_estado_cuota,
+    importe,
+    fecha_pago,
+    fecha_respuesta_prisma,
+    usuario_ultima_modificacion,
+    fecha_ultima_modificacion,
+    numero_comprobante,
+    numero_lote,
+    numero_autorizacion,
+    id_medio_pago,
+    id_marca_tarjeta,
+    id_motivo_rechazo1,
+    id_motivo_rechazo2,
+    codigo_error_debito,
+    descripcion_error_debito,
+    punto_venta,
+    comprobante_tipo,
+    comprobante_numero,
+    importe_actualizado,
+    fecha_actualizacion_importe,
+    cae,
+    notificado_rechazo,
+    fecha_notificacion_rechazo,
+    notificado_whatsapp,
+    fecha_notificacion_whatsapp,
+    notificado_mail,
+    fecha_notificacion_mail
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 
+    $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, 
+    $21, $22, $23, $24, $25, $26, $27, $28, $29
+) 
+RETURNING id_transaccion_cc;
+    `;
+
+    try {
+      await pool.query("BEGIN");
+
+      // $9: Comprobante Manual del Formulario
+      const nroComprobanteManual = objeto.nroComprobante || objeto.numero_comprobante;
+
+      // $20: Factura Electrónica de AFIP
+      const nroFacturaAfip = objeto.comprobante_numero;
+
+      const valoresBrutos = [
+        objeto.id_alumno_cc,
+        objeto.fecha_transaccion,
+        objeto.id_estado_cuota,
+        objeto.importe,
+        objeto.fechaPago,
+        objeto.fecha_respuesta_prisma,
+        objeto.usuario,
+        objeto.fecha_ultima_modificacion,
+        nroComprobanteManual, // $9: numero_comprobante (Manual)
+        objeto.nroLote,
+        objeto.nroAutorizacion,
+        objeto.id_medio_pago,
+        objeto.id_marca_tarjeta,
+        objeto.id_motivo_rechazo1,
+        objeto.id_motivo_rechazo2,
+        objeto.codigo_error_debito,
+        objeto.descripcion_error_debito,
+        objeto.punto_venta || objeto.puntoVenta,
+        objeto.comprobante_tipo || objeto.tipoComprobante,   
+        nroFacturaAfip,       // $20: comprobante_numero (AFIP)
+        false,
+        null,
+        objeto.cae,
+        false,
+        null,
+        false,
+        null,
+        false,
+        null
+      ];
+
+      const valores = valoresBrutos.map((val) => (val === "" || val === undefined ? null : val));
+
+      console.log("Intentando insertar registro con los valores:", valores);
+
+      const resultado = await pool.query(query, valores);
+
+      await pool.query("COMMIT");
+
+      return resultado;
+    } catch (error) {
+      await pool.query("ROLLBACK");
+      console.error("❌ Error al insertar múltiples registros en Postgres:", error);
+      throw error;
+    }
+  }
+
+
 async GenerarPagos(objeto) {
   const client = await pool.connect();
 
@@ -2443,10 +2543,16 @@ async GenerarPagos(objeto) {
         null, null, null, null, null, null, null, false, null, null,
         false, null, false, null, false, null
       ];
-      await client.query(query2, valores2);
+
+      const res2 = await client.query(query2, valores2);
+      const filaTransaccion = res2.rows[0];
+      // Revisa el nombre exacto de la PK en tu tabla (ej. id_transaccion_cc o id_transaccion)
+      const idTransaccionCc = filaTransaccion?.id_transaccion_cc ?? filaTransaccion?.id;
 
       detallesGenerados.push({
         id_alumno: item.id_alumno,
+        id_alumno_cc: idAlumnoCc,
+        id_transaccion_cc: idTransaccionCc,
         ...infoAlumno,
         descripcion: item.descripcion
       });
@@ -2750,9 +2856,28 @@ async GenerarPagos(objeto) {
           </div>
         `;
 
+        const idsTransacciones = [
+          ...new Set(
+            cargosAlumno
+              .map((d) => d.id_transaccion_cc)
+              .filter((id) => id !== null && id !== undefined)
+          )
+        ];
+
         try {
-          await enviarMail(null, 'cuevabros@gmail.com', `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
-          //await enviarMail(null, correoDestino, `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
+          //await enviarMail(null, 'cuevabros@gmail.com', `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
+          await enviarMail(null, correoDestino, `Aviso de generación de cargos - ${nombreEscuela}`, htmlCorreo, null, idEstablecimiento);
+
+          if (idsTransacciones.length > 0) {
+            await pool.query(
+              `UPDATE public.transaccion_cuenta_corriente
+                  SET notificado_mail = true,
+                      fecha_notificacion_mail = COALESCE(fecha_notificacion_mail, NOW())
+                WHERE id_transaccion_cc = ANY($1::bigint[])`,
+              [idsTransacciones]
+            );
+          }
+
         } catch (errMail) {
           console.error(`Error al enviar correo a ${correoDestino} en GenerarPagos:`, errMail);
         }

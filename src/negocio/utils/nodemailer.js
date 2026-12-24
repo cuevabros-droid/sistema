@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import path from 'path';
 import { createTransport } from 'nodemailer';
 import loggerInfo from './pinoInfo.js';
 import loggerError from './pinoError.js';
@@ -51,7 +52,8 @@ export default async function enviarMail(
   subject,
   html,
   attachment,
-  idEstablecimientoOrEscuela = null
+  idEstablecimientoOrEscuela = null,
+  filenameOverride = null
 ) {
   let escuela = null;
 
@@ -88,12 +90,30 @@ export default async function enviarMail(
     }
   });
 
+  let adjuntos = [];
+  if (attachment) {
+    const esObjeto = typeof attachment === 'object' && attachment !== null;
+    const rutaAdjunto = esObjeto ? attachment.path : attachment;
+    const nombreCrudo =
+      filenameOverride ||
+      (esObjeto ? attachment.filename : null) ||
+      (rutaAdjunto ? path.basename(String(rutaAdjunto)) : 'adjunto.pdf');
+
+    const nombreLimpio = path
+      .basename(String(nombreCrudo))
+      .replace(/[^a-zA-Z0-9._-]/g, '_');
+
+    if (rutaAdjunto) {
+      adjuntos = [{ filename: nombreLimpio, path: rutaAdjunto }];
+    }
+  }
+
   const mailOptions = {
     from: remitenteFinal,
     to,
     subject,
     html,
-    ...(attachment ? { attachments: [{ path: attachment }] } : {})
+    ...(adjuntos.length ? { attachments: adjuntos } : {})
   };
 
   try {

@@ -7,6 +7,8 @@ import { ContainerPg } from "../../daos/container/containerPg.js";
 // FUNCIÓN REAL DE ARCA
 import { emitirFacturaAFIP } from "../utils/afip.js";
 
+//AGREGADO ENVIO CORREO
+import { notificarFacturaPago } from "./notificacionesPago.js";
 
 // ======================================================
 // DETERMINAR TABLA
@@ -917,9 +919,30 @@ const procesarArchivo = async (archivo) => {
       // CREAR TRANSACCION
       // ==================================================
 
+      const pagoCreado = //AGREGADO PARA ENVIO EMAIL
       await pagosService.createPagoCuota(
         body
       );
+
+      ///AGREGADO PARA ENVIO DE CORREO
+      if (!rechazado && configuracion.debeFacturar && datosAfip) {
+        notificacionesPendientes.push({
+          idAlumno: detalle.id_alumno,
+          idEntidadEducativa: identidadEducativa,
+          pago: {
+            ...body,
+            id_transaccion_cc:
+              pagoCreado?.id_transaccion_cc ??
+              pagoCreado?.id_transaccion ??
+              pagoCreado?.id ??
+              null,
+          },
+          datosAfip,
+          body,
+        });
+      }
+      //HASTA ACÁ DEL ENVIO DE CORREO
+
 
       cantidadTransacciones++;
 
@@ -952,6 +975,26 @@ const procesarArchivo = async (archivo) => {
     // ==================================================
 
     await client.query("COMMIT");
+
+    //AGREGADO ENVÍO DE CORREOS
+    for (const notif of notificacionesPendientes) {
+      try {
+        await notificarFacturaPago({
+          db: pool,
+          idAlumno: notif.idAlumno,
+          idEntidadEducativa: notif.idEntidadEducativa,
+          pago: notif.pago,
+          datosAfip: notif.datosAfip,
+          body: notif.body,
+        });
+      } catch (notifError) {
+        console.error(
+          `Error enviando notificación de pago (alumno ${notif.idAlumno}):`,
+          notifError
+        );
+      }
+    }
+///FIN DE AGREGADO CORREO
 
     // ==================================================
     // ARMAR RESUMEN
