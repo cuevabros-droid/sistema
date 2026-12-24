@@ -2,7 +2,8 @@ import loggerError from '../../negocio/utils/pinoError.js';
 import { pagosService } from '../../negocio/services/pagos.service.js';
 import { emitirFacturaAFIP } from '../../negocio/utils/afip.js'; // Ajusta la ruta relativa según corresponda
 import { ContainerPg } from '../../daos/container/containerPg.js';
-
+import { notificarFacturaPago } from '../../negocio/services/notificacionesPago.js';
+import { pool } from '../../daos/db/pgClient.js';
 
 async function controllerMedios({ user }, res) {
     try {
@@ -127,79 +128,115 @@ async function controllerArchivoDebito(req, res) {
 
 
 async function controllerCreatePago({ user, body }, res) {
-    body.usuario = user.usuario;
-//console.log(user.identidadeducativa)
-    const containerPg = new ContainerPg();
+  body.usuario = user.usuario;
+  const containerPg = new ContainerPg();
 
-    const parametros = await containerPg.parametros(user.identidadeducativa); // Nombre de tu parámetro
+  const parametros = await containerPg.parametros(user.identidadeducativa);
 
-    // 2. Buscar el parámetro específico 'genera_comprobante_afip'
-    const paramAFIP = parametros.find(
-    p => p.parametro === 'genera_comprobante_afip' || p.nombre === 'genera_comprobante_afip'
-    );
+  const paramAFIP = parametros.find(
+    (p) => p.parametro === 'genera_comprobante_afip' || p.nombre === 'genera_comprobante_afip'
+  );
+  const debeFacturar =
+    paramAFIP?.valor?.toUpperCase() === 'SI' || paramAFIP?.valor === true;
 
-    // 3. Validar si está activo (contemplando 'SI', 'S' o true)
-    const debeFacturar = paramAFIP?.valor?.toUpperCase() === 'SI' || paramAFIP?.valor === true;
+  const tipo_comprobante_arca = parametros.find(
+    (p) => p.parametro === 'tipo_comprobante_arca'
+  );
 
-    const tipo_comprobante_arca = parametros.find(
-    p => p.parametro === 'tipo_comprobante_arca' 
-    );
+  const paramEnvioFactura = parametros.find(
+    (p) => p.parametro === 'envia_factura_por_correo' || p.nombre === 'envia_factura_por_correo'
+  );
+  const debeEnviarFactura = ['SI', 'S', 'TRUE', '1'].includes(
+    String(paramEnvioFactura?.valor ?? 'SI').trim().toUpperCase()
+  );
 
-
-try {
-    // 1. Mapeo explícito para solucionar la diferencia de nombres entre Frontend y Backend
+  try {
     const puntoVenta = Number(body.punto_venta || body.puntoVenta || 1);
     const tipoComprobante = Number(body.comprobante_tipo || body.tipoComprobante);
     const docTipo = Number(body.docTipo || 99);
     const docNro = Number(body.nroDoc || body.docNro || 0);
-    
-    // Forzar el importe a un número positivo (AFIP no acepta montos negativos)
-    const montoAbsoluto = Math.abs(Number(body.importe || body.impTotal || body.monto || 0));
-
-    // Log para verificar en la consola del backend los datos que se enviarán
-    //console.log("Datos procesados para AFIP:", { puntoVenta, tipoComprobante, docTipo, docNro, montoAbsoluto });
+    const montoAbsoluto = Math.abs(
+      Number(body.importe || body.impTotal || body.monto || 0)
+    );
 
     let datosAfip = null;
 
     if (debeFacturar) {
-    // 2. Invocación a AFIP/ARCA
-      datosAfip = await emitirFacturaAFIP({
-      puntoVenta,
-      tipoComprobante,
-      docTipo,
-      docNro,
-      impTotal: montoAbsoluto,
-      impNeto: montoAbsoluto,
-      impIva: 0,
-      condicionIvaReceptorId: body.condicionIvaReceptorId || 5
-    }, user.identidadeducativa);
+      datosAfip = await emitirFacturaAFIP(
+        {
+          puntoVenta,
+          tipoComprobante,
+          docTipo,
+          docNro,
+          impTotal: montoAbsoluto,
+          impNeto: montoAbsoluto,
+          impIva: 0,
+          condicionIvaReceptorId: body.condicionIvaReceptorId || 5
+        },
+        user.identidadeducativa
+      );
 
-        // 3. Inyección de los datos devueltos por AFIP en el objeto 'body'
-    body.cae = datosAfip?.cae;
-    body.vencimientoCae = datosAfip?.vencimientoCae;
-    body.comprobante_numero = datosAfip?.numeroComprobante; // <--- Factura AFIP a su campo correspondiente
-    body.punto_venta = datosAfip?.puntoVenta;
-    body.comprobante_tipo = tipo_comprobante_arca.valor;
-
+      body.cae = datosAfip?.cae;
+      body.vencimientoCae = datosAfip?.vencimientoCae;
+      body.comprobante_numero = datosAfip?.numeroComprobante;
+      body.punto_venta = datosAfip?.puntoVenta;
+      body.comprobante_tipo = tipo_comprobante_arca?.valor ?? tipoComprobante ?? null;
     } else {
-    body.cae = null;
-    body.vencimientoCae = null;
-    body.comprobante_numero = null; // <--- Factura AFIP a su campo correspondiente
-    body.punto_venta = null;
-    body.comprobante_tipo = null;
-   }
-
-        // 3. Guardado en base de datos con los datos completos
-        const resul = await pagosService.createPagoCuota(body);
-
-        return res.status(201).json(resul);
-    } catch (error) {
-        loggerError(error.message);
-
-        return res.status(500).json({
-            error: error.message
-        });
+      body.cae = null;
+      body.vencimientoCae = null;
+      body.comprobante_numero = null;
+      body.punto_venta = null;
+      body.comprobante_tipo = null;
     }
+
+    const resul = await pagosService.createPagoCuota(body);
+
+// 1. La factura ya quedó emitida en AFIP y guardada en resul (no depende de envia_factura_por_correo)
+    // 2. Solo el envío por correo queda condicionado por debeEnviarFactura
+    if (debeFacturar && datosAfip?.cae && debeEnviarFactura) {
+      const idAlumno = Number(body.id_alumno ?? resul?.id_alumno);
+      if (idAlumno) {
+        const idEntidadEducativa = user.identidadeducativa;
+        const snapshotPago = resul ? { ...resul } : null;
+        const snapshotAfip = datosAfip ? { ...datosAfip } : null;
+        const snapshotBody = {
+          ...body,
+          emisor: body?.emisor ? { ...body.emisor } : undefined,
+          receptor: body?.receptor ? { ...body.receptor } : undefined,
+          periodo: body?.periodo ? { ...body.periodo } : undefined,
+          totales: body?.totales ? { ...body.totales } : undefined,
+          afip: body?.afip ? { ...body.afip } : undefined,
+          items: Array.isArray(body?.items) ? [...body.items] : undefined
+        };
+
+        console.log('[FACTURA_DEBUG_IN]', {
+  idAlumno,
+  ptoVta: snapshotAfip?.puntoVenta ?? snapshotPago?.punto_venta,
+  nroCmp: snapshotAfip?.numeroComprobante ?? snapshotPago?.comprobante_numero,
+  cae: snapshotAfip?.cae ?? snapshotPago?.cae,
+  vto: snapshotAfip?.vencimientoCae ?? snapshotPago?.vencimiento_cae
+});
+
+        setImmediate(() => {
+          notificarFacturaPago({
+            db: pool,
+            idAlumno,
+            idEntidadEducativa,
+            pago: snapshotPago,
+            datosAfip: snapshotAfip,
+            body: snapshotBody
+          }).catch((errNotif) => {
+            loggerError(`Error notificando factura por correo: ${errNotif.message}`);
+          });
+        });
+      }
+    }
+
+    return res.status(201).json(resul);
+  } catch (error) {
+    loggerError(error.message);
+    return res.status(500).json({ error: error.message });
+  }
 }
 
 
