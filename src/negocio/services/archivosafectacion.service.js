@@ -7,8 +7,11 @@ import { ContainerPg } from "../../daos/container/containerPg.js";
 // FUNCIÓN REAL DE ARCA
 import { emitirFacturaAFIP } from "../utils/afip.js";
 
-//AGREGADO ENVIO CORREO
-import { notificarFacturaPago } from "./notificacionesPago.js";
+// AGREGADO ENVÍO CORREO
+import {
+  notificarFacturaPago,
+  notificarRechazoDebito,
+} from "./notificacionesPago.js";
 
 // ======================================================
 // DETERMINAR TABLA
@@ -23,21 +26,18 @@ const obtenerTabla = (nombreArchivo) => {
   if (nombre.startsWith("LDEBLIQD")) {
     id_marca_tarjeta = 1;
     id_medio_pago = 3;
-
     return "tempArchivoLDEBLIQD";
   }
 
   if (nombre.startsWith("RDEBLIQC")) {
     id_marca_tarjeta = 1;
     id_medio_pago = 4;
-
     return "tempArchivoRDEBLIQC";
   }
 
   if (nombre.startsWith("RDEBLIMC")) {
     id_marca_tarjeta = 2;
     id_medio_pago = 4;
-
     return "tempArchivoRDEBLIMC";
   }
 
@@ -58,7 +58,6 @@ const obtenerFechaPago = (nombreArchivo) => {
   }
 
   const fecha = match[1];
-
   const anio = fecha.substring(0, 4);
   const mes = fecha.substring(4, 6);
   const dia = fecha.substring(6, 8);
@@ -72,75 +71,36 @@ const obtenerFechaPago = (nombreArchivo) => {
 
 const obtenerConfiguracionFacturacion = async (identidadEducativa) => {
   const containerPg = new ContainerPg();
-
   const resultado = await containerPg.parametros(identidadEducativa);
 
   const parametros = Array.isArray(resultado)
     ? resultado
     : resultado?.rows || resultado?.data || [];
 
-  const obtenerParametro = (nombre) => {
-    const parametro = parametros.find(
-      (p) => p.parametro === nombre
-    );
+  const obtenerParametro = (nombre) =>
+    parametros.find((p) => p.parametro === nombre)?.valor;
 
-    return parametro?.valor;
-  };
-
-  // ------------------------------------------------------
-  // GENERA COMPROBANTE ARCA
-  // ------------------------------------------------------
-
-  const generaAfip = obtenerParametro(
-    "genera_comprobante_afip"
-  );
-
+  const generaAfip = obtenerParametro("genera_comprobante_afip");
   const debeFacturar =
-    String(generaAfip ?? "")
-      .trim()
-      .toUpperCase() === "SI";
+    String(generaAfip ?? "").trim().toUpperCase() === "SI";
 
-  // ------------------------------------------------------
-  // CONDICIÓN IVA
-  // ------------------------------------------------------
-
-  const condicionIva = obtenerParametro(
-    "condicion_frente_iva_cliente"
-  );
-
+  const condicionIva = obtenerParametro("condicion_frente_iva_cliente");
   let condicionIvaReceptorId = 5;
 
-  switch (
-    String(condicionIva ?? "")
-      .trim()
-      .toUpperCase()
-  ) {
+  switch (String(condicionIva ?? "").trim().toUpperCase()) {
     case "RESPONSABLE INSCRIPTO":
       condicionIvaReceptorId = 1;
       break;
-
     case "MONOTRIBUTISTA":
       condicionIvaReceptorId = 6;
       break;
-
     case "CONSUMIDOR FINAL":
     default:
       condicionIvaReceptorId = 5;
       break;
   }
 
-  // ------------------------------------------------------
-  // PUNTO DE VENTA
-  // ------------------------------------------------------
-
-  const puntoVenta = Number(
-    obtenerParametro("punto_venta") || 1
-  );
-
-  // ------------------------------------------------------
-  // TIPO COMPROBANTE
-  // ------------------------------------------------------
-
+  const puntoVenta = Number(obtenerParametro("punto_venta") || 1);
   const tipoComprobante = Number(
     obtenerParametro("tipo_comprobante_arca") || 1
   );
@@ -166,16 +126,11 @@ const MAP_DOC_AFIP = {
   7: 86, // CUIL
   8: 96, // DNI
   9: 91, // NIF
-  10: 96 // DNI Temporario
+  10: 96, // DNI Temporario
 };
 
-// ======================================================
-// OBTENER CÓDIGO DOCUMENTO ARCA
-// ======================================================
-
-const obtenerDocTipoAfip = (idTipoDocumentoLocal) => {
-  return MAP_DOC_AFIP[idTipoDocumentoLocal] ?? 99;
-};
+const obtenerDocTipoAfip = (idTipoDocumentoLocal) =>
+  MAP_DOC_AFIP[idTipoDocumentoLocal] ?? 99;
 
 // ======================================================
 // OBTENER DATOS DEL TUTOR
@@ -220,13 +175,8 @@ const obtenerDatosTutor = async (client, idAlumno) => {
   }
 
   const documento = result.rows[0];
-
-  const docTipoAfip = obtenerDocTipoAfip(
-    documento.id_tipo_documento
-  );
-
   return {
-    docTipoAfip,
+    docTipoAfip: obtenerDocTipoAfip(documento.id_tipo_documento),
     docNro: documento.numero,
     idTipoDocumentoLocal: documento.id_tipo_documento,
     tipoDocumento: documento.tipo_documento,
@@ -234,143 +184,60 @@ const obtenerDatosTutor = async (client, idAlumno) => {
 };
 
 // ======================================================
-// CONVERTIR IMPORTE
+// CONVERSIONES
 // ======================================================
 
 const convertirImporte = (valor) => {
-  if (
-    valor === null ||
-    valor === undefined ||
-    String(valor).trim() === ""
-  ) {
+  if (valor === null || valor === undefined || String(valor).trim() === "") {
     return 0;
   }
-
-  const texto = String(valor)
-    .trim()
-    .replace(",", ".");
-
-  const importe = Number(texto);
-
+  const importe = Number(String(valor).trim().replace(",", "."));
   if (Number.isNaN(importe)) {
     throw new Error(`Importe inválido: ${valor}`);
   }
-
-  // Siempre devuelve importe positivo
   return Math.abs(importe);
 };
 
-// ======================================================
-// CONVERTIR NÚMERO
-// ======================================================
-
 const convertirNumero = (valor) => {
-  if (
-    valor === null ||
-    valor === undefined ||
-    String(valor).trim() === ""
-  ) {
+  if (valor === null || valor === undefined || String(valor).trim() === "") {
     return 0;
   }
-
-  const numero = Number(
-    String(valor).trim()
-  );
-
-  if (Number.isNaN(numero)) {
-    return 0;
-  }
-
-  return numero;
+  const numero = Number(String(valor).trim());
+  return Number.isNaN(numero) ? 0 : numero;
 };
 
-// ======================================================
-// CONVERTIR FECHA
-// ======================================================
-
 const convertirFecha = (valor) => {
-  if (
-    valor === null ||
-    valor === undefined
-  ) {
-    return null;
-  }
-
+  if (valor === null || valor === undefined) return null;
   const texto = String(valor).trim();
-
-  if (texto === "") {
-    return null;
-  }
-
+  if (texto === "") return null;
   const fecha = new Date(texto);
-
   if (Number.isNaN(fecha.getTime())) {
-    throw new Error(
-      `Fecha inválida recibida del archivo: "${valor}"`
-    );
+    throw new Error(`Fecha inválida recibida del archivo: "${valor}"`);
   }
-
   return fecha;
 };
 
 // ======================================================
-// DETERMINAR SI TIENE RECHAZO
+// RECHAZOS
 // ======================================================
 
 const tieneValorRechazo = (valor) => {
-  if (
-    valor === null ||
-    valor === undefined
-  ) {
-    return false;
-  }
-
+  if (valor === null || valor === undefined) return false;
   const texto = String(valor).trim();
-
   return texto !== "" && texto !== "0";
 };
 
-const tieneRechazo = (detalle) => {
-  return (
-    tieneValorRechazo(detalle.rechazo1) ||
-    tieneValorRechazo(detalle.rechazo2) ||
-    tieneValorRechazo(
-      detalle.codigo_error_debito
-    )
-  );
-};
-
-// ======================================================
-// OBTENER CÓDIGO DE RECHAZO
-// ======================================================
+const tieneRechazo = (detalle) =>
+  tieneValorRechazo(detalle.rechazo1) ||
+  tieneValorRechazo(detalle.rechazo2) ||
+  tieneValorRechazo(detalle.codigo_error_debito);
 
 const obtenerCodigoRechazo = (detalle) => {
-  if (
-    tieneValorRechazo(detalle.rechazo1)
-  ) {
-    return String(
-      detalle.rechazo1
-    ).trim();
+  if (tieneValorRechazo(detalle.rechazo1)) return String(detalle.rechazo1).trim();
+  if (tieneValorRechazo(detalle.rechazo2)) return String(detalle.rechazo2).trim();
+  if (tieneValorRechazo(detalle.codigo_error_debito)) {
+    return String(detalle.codigo_error_debito).trim();
   }
-
-  if (
-    tieneValorRechazo(detalle.rechazo2)
-  ) {
-    return String(
-      detalle.rechazo2
-    ).trim();
-  }
-
-  if (
-    tieneValorRechazo(
-      detalle.codigo_error_debito
-    )
-  ) {
-    return String(
-      detalle.codigo_error_debito
-    ).trim();
-  }
-
   return null;
 };
 
@@ -385,186 +252,76 @@ const procesarArchivo = async (archivo) => {
   const rutaArchivo = archivo.path;
 
   try {
-    // ==================================================
-    // FECHA DE PAGO
-    // ==================================================
-
-    const fechaPago =
-      obtenerFechaPago(nombreArchivo);
-
-    // ==================================================
-    // IDENTIDAD EDUCATIVA
-    // ==================================================
-
+    const fechaPago = obtenerFechaPago(nombreArchivo);
     const identidadEducativa = 1;
-
-    // ==================================================
-    // DETERMINAR TABLA
-    // ==================================================
-
-    const tabla =
-      obtenerTabla(nombreArchivo);
+    const tabla = obtenerTabla(nombreArchivo);
 
     if (!tabla) {
-      throw new Error(
-        `Archivo no reconocido: ${nombreArchivo}`
-      );
+      throw new Error(`Archivo no reconocido: ${nombreArchivo}`);
     }
 
-    // ==================================================
-    // CONFIGURACIÓN
-    // ==================================================
-
-    const configuracion =
-      await obtenerConfiguracionFacturacion(
-        identidadEducativa
-      );
-
-    // ==================================================
-    // BEGIN
-    // ==================================================
-
-    await client.query("BEGIN");
-
-    // ==================================================
-    // LIMPIAR TABLA TEMPORAL
-    // ==================================================
-
-    await client.query(
-      `DELETE FROM ${tabla}`
+    const configuracion = await obtenerConfiguracionFacturacion(
+      identidadEducativa
     );
 
-    // ==================================================
-    // LEER ARCHIVO
-    // ==================================================
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM ${tabla}`);
 
-    const stream =
-      fs.createReadStream(
-        rutaArchivo,
-        {
-          encoding: "utf8",
-        }
-      );
-
-    const rl =
-      readline.createInterface({
-        input: stream,
-        crlfDelay: Infinity,
-      });
+    const stream = fs.createReadStream(rutaArchivo, { encoding: "utf8" });
+    const rl = readline.createInterface({
+      input: stream,
+      crlfDelay: Infinity,
+    });
 
     let cantidad = 0;
 
-    // ==================================================
-    // CARGAR ARCHIVO
-    // ==================================================
-
     for await (const linea of rl) {
-      if (!linea.trim()) {
-        continue;
-      }
-
+      if (!linea.trim()) continue;
       await client.query(
-        `
-          INSERT INTO ${tabla}
-          (
-            contenido
-          )
-          VALUES ($1)
-        `,
+        `INSERT INTO ${tabla} (contenido) VALUES ($1)`,
         [linea]
       );
-
       cantidad++;
     }
 
-    // ==================================================
-    // EJECUTAR AFECTACIÓN
-    // ==================================================
-
     await client.query(
-      `
-        SELECT
-          public.spafectacionarchivodebitorutaarchivo($1)
-      `,
+      `SELECT public.spafectacionarchivodebitorutaarchivo($1)`,
       [nombreArchivo]
     );
 
-    // ==================================================
-    // NOMBRE SIN .TXT
-    // ==================================================
+    const nombreArchivoSinExtension = nombreArchivo.replace(/\.txt$/i, "");
 
-    const nombreArchivoSinExtension =
-      nombreArchivo.replace(
-        /\.txt$/i,
-        ""
-      );
-
-    // ==================================================
-    // OBTENER DETALLES
-    // ==================================================
-
-    const resultadoDetalles =
-      await client.query(
-        `
-          SELECT *
-          FROM public.archivo_respuesta_detalle
-          WHERE id_archivo_respuesta IN
-          (
-            SELECT id_archivo_respuesta
-            FROM public.archivo_respuesta
-            WHERE nombre_archivo = $1
-          )
-          ORDER BY
-            id_archivo_respuesta_detalle
-        `,
-        [nombreArchivoSinExtension]
-      );
-
-    // ==================================================
-    // CONTADORES
-    // ==================================================
+    const resultadoDetalles = await client.query(
+      `
+        SELECT *
+        FROM public.archivo_respuesta_detalle
+        WHERE id_archivo_respuesta IN
+        (
+          SELECT id_archivo_respuesta
+          FROM public.archivo_respuesta
+          WHERE nombre_archivo = $1
+        )
+        ORDER BY
+          id_archivo_respuesta_detalle
+      `,
+      [nombreArchivoSinExtension]
+    );
 
     let cantidadTransacciones = 0;
     let cantidadFacturas = 0;
     let cantidadRechazos = 0;
-
     let afectadosExitosamente = 0;
     let noAfectados = 0;
 
-    // ==================================================
-    // RESUMEN DE RECHAZOS
-    // ==================================================
-
     const resumenRechazos = {};
+    const notificacionesPendientes = []; // <-- CORREGIDO
 
-    // ==================================================
-    // PROCESAR DETALLES
-    // ==================================================
-
-    for (
-      const detalle
-      of resultadoDetalles.rows
-    ) {
-      // ==================================================
-      // DETERMINAR RECHAZO
-      // ==================================================
-
-      const rechazado =
-        tieneRechazo(detalle);
-
-      const codigoError =
-        obtenerCodigoRechazo(
-          detalle
-        );
-
-      const descripcionError =
-        String(
-          detalle.descripcion_error_debito ?? ""
-        ).trim();
-
-      // ==================================================
-      // VALIDAR ALUMNO
-      // ==================================================
+    for (const detalle of resultadoDetalles.rows) {
+      const rechazado = tieneRechazo(detalle);
+      const codigoError = obtenerCodigoRechazo(detalle);
+      const descripcionError = String(
+        detalle.descripcion_error_debito ?? ""
+      ).trim();
 
       if (!detalle.id_alumno) {
         throw new Error(
@@ -578,385 +335,160 @@ const procesarArchivo = async (archivo) => {
         );
       }
 
-      // ==================================================
-      // CONTADOR DE RECHAZOS
-      // ==================================================
+      const importeOriginal = convertirImporte(detalle.importe);
 
       if (rechazado) {
         cantidadRechazos++;
         noAfectados++;
 
-        const codigo =
-          codigoError || "SIN_CODIGO";
+        const codigo = codigoError || "SIN_CODIGO";
+        const descripcion = descripcionError || "Sin descripción";
+        const clave = `${codigo}|${descripcion}`;
 
-        const descripcion =
-          descripcionError ||
-          "Sin descripción";
-
-        const clave =
-          `${codigo}|${descripcion}`;
-
-        if (
-          !resumenRechazos[clave]
-        ) {
-          resumenRechazos[clave] = {
-            codigo,
-            descripcion,
-            cantidad: 0,
-          };
+        if (!resumenRechazos[clave]) {
+          resumenRechazos[clave] = { codigo, descripcion, cantidad: 0 };
         }
-
         resumenRechazos[clave].cantidad++;
       }
 
-      // ==================================================
-      // IMPORTE
-      // ==================================================
+      const importe = rechazado ? 0 : importeOriginal;
 
-      const importe =
-        rechazado
-          ? 0
-          : convertirImporte(
-              detalle.importe
-            );
-
-      // ==================================================
-      // CONVERTIR FECHAS
-      // ==================================================
-
-      const fechaPresentacion =
-        convertirFecha(
-          detalle.fecha_presentacion
-        );
-
-      const fechaRespuestaPrisma =
-        convertirFecha(
-          detalle.fecha_devolucion_respuesta
-        );
-
-      // ==================================================
-      // DATOS FACTURA
-      // ==================================================
+      const fechaPresentacion = convertirFecha(detalle.fecha_presentacion);
+      const fechaRespuestaPrisma = convertirFecha(
+        detalle.fecha_devolucion_respuesta
+      );
 
       let cae = null;
       let vencimientoCae = null;
       let comprobanteNumero = null;
       let puntoVenta = null;
       let comprobanteTipo = null;
+      let datosAfip = null; // <-- CORREGIDO
 
-      // ==================================================
-      // FACTURAR SOLAMENTE ACEPTADOS
-      // ==================================================
+      if (!rechazado && configuracion.debeFacturar) {
+        const datosTutor = await obtenerDatosTutor(client, detalle.id_alumno);
 
-      if (
-        !rechazado &&
-        configuracion.debeFacturar
-      ) {
-        // ----------------------------------------------
-        // OBTENER TUTOR
-        // ----------------------------------------------
+        puntoVenta = configuracion.puntoVenta;
+        comprobanteTipo = configuracion.tipoComprobante;
 
-        const datosTutor =
-          await obtenerDatosTutor(
-            client,
-            detalle.id_alumno
-          );
-
-        // ----------------------------------------------
-        // DATOS ARCA
-        // ----------------------------------------------
-
-        puntoVenta =
-          configuracion.puntoVenta;
-
-        comprobanteTipo =
-          configuracion.tipoComprobante;
-
-        // ----------------------------------------------
-        // VALIDAR DOCUMENTO
-        // ----------------------------------------------
-
-        if (
-          !datosTutor ||
-          !datosTutor.docTipoAfip ||
-          !datosTutor.docNro
-        ) {
+        if (!datosTutor?.docTipoAfip || !datosTutor?.docNro) {
           throw new Error(
             `El tutor del alumno ${detalle.id_alumno} no tiene documento válido`
           );
         }
 
-        // ----------------------------------------------
-        // EMITIR FACTURA
-        // ----------------------------------------------
+        datosAfip = await emitirFacturaAFIP({
+          puntoVenta,
+          tipoComprobante: comprobanteTipo,
+          docTipo: Number(datosTutor.docTipoAfip),
+          docNro: Number(datosTutor.docNro),
+          impTotal: importe,
+          impNeto: importe,
+          impIva: 0,
+          condicionIvaReceptorId: configuracion.condicionIvaReceptorId,
+        });
 
-        const datosAfip =
-          await emitirFacturaAFIP({
-            puntoVenta,
-            tipoComprobante:
-              comprobanteTipo,
-
-            docTipo:
-              Number(
-                datosTutor.docTipoAfip
-              ),
-
-            docNro:
-              Number(
-                datosTutor.docNro
-              ),
-
-            impTotal:
-              importe,
-
-            impNeto:
-              importe,
-
-            impIva: 0,
-
-            condicionIvaReceptorId:
-              configuracion.condicionIvaReceptorId,
-          });
-
-        // ----------------------------------------------
-        // DATOS ARCA
-        // ----------------------------------------------
-
-        cae =
-          datosAfip?.cae ??
-          null;
-
-        vencimientoCae =
-          datosAfip?.vencimientoCae ??
-          null;
-
-        comprobanteNumero =
-          datosAfip?.numeroComprobante ??
-          null;
-
-        puntoVenta =
-          datosAfip?.puntoVenta ??
-          puntoVenta;
+        cae = datosAfip?.cae ?? null;
+        vencimientoCae = datosAfip?.vencimientoCae ?? null;
+        comprobanteNumero = datosAfip?.numeroComprobante ?? null;
+        puntoVenta = datosAfip?.puntoVenta ?? puntoVenta;
 
         cantidadFacturas++;
       }
 
-      // ==================================================
-      // ARMAR BODY
-      // ==================================================
+      const importePago = rechazado ? 0 : -importe;
 
-      const importePago =
-        rechazado
-          ? 0
-          : -importe;
-
-      const valorRechazo =
-        (valor, codigoError) => {
-          const v =
-            String(
-              valor ?? ""
-            ).trim();
-
-          if (
-            v !== "" &&
-            v !== "0"
-          ) {
-            return v;
-          }
-
-          const c =
-            String(
-              codigoError ?? ""
-            ).trim();
-
-          if (
-            c !== "" &&
-            c !== "0"
-          ) {
-            return c;
-          }
-
-          return 0;
-        };
+      const valorRechazo = (valor, codigo) => {
+        const v = String(valor ?? "").trim();
+        if (v !== "" && v !== "0") return v;
+        const c = String(codigo ?? "").trim();
+        if (c !== "" && c !== "0") return c;
+        return 0;
+      };
 
       const body = {
-        id_alumno_cc:
-          detalle.id_alumno_cc,
-
-        id_alumno:
-          detalle.id_alumno,
-
-        fecha_transaccion:
-          new Date(),
-
-        id_estado_cuota:
-          rechazado
-            ? 4
-            : 3,
-
-        // Aceptado: negativo
-        // Rechazado: 0
-        importe:
-          importePago,
-
-        fechaPago:
-          fechaPago,
-
-        fecha_ultima_modificacion:
-          new Date(),
-
-        fecha_respuesta_prisma:
-          detalle.fecha_respuesta_prisma ||
-          null,
-
-        usuario:
-          detalle.usuario_alta ||
-          null,
-
-        numero_comprobante:
-          convertirNumero(
-            detalle.numero_comprobante
-          ),
-
-        nroLote:
-          convertirNumero(
-            detalle.numero_lote
-          ),
-
-        nroAutorizacion:
-          convertirNumero(
-            detalle.numero_codigo_banco_pagador
-          ),
-
-        id_medio_pago:
-          id_medio_pago ||
-          null,
-
-        id_marca_tarjeta:
-          id_marca_tarjeta,
-
-        // ==========================================
-        // DATOS DEL RECHAZO
-        // ==========================================
-
-        id_motivo_rechazo1:
-          rechazado
-            ? valorRechazo(
-                detalle.rechazo1,
-                codigoError
-              )
-            : 0,
-
-        id_motivo_rechazo2:
-          rechazado
-            ? valorRechazo(
-                detalle.rechazo2,
-                codigoError
-              )
-            : 0,
-
-        codigo_error_debito:
-          rechazado
-            ? detalle.codigo_error_debito
-            : null,
-
-        descripcion_error_debito:
-          rechazado
-            ? detalle.descripcion_error_debito
-            : null,
-
-        // ==========================================
-        // ARCA
-        // ==========================================
-
-        punto_venta:
-          rechazado
-            ? null
-            : puntoVenta,
-
-        comprobante_tipo:
-          rechazado
-            ? null
-            : comprobanteTipo,
-
-        comprobante_numero:
-          rechazado
-            ? null
-            : comprobanteNumero,
-
-        importe_actualizado:
-          false,
-
-        fecha_actualizacion_importe:
-          null,
-
-        notificado_rechazo:
-          false,
-
-        fecha_notificacion_rechazo:
-          null,
-
-        notificado_whatsapp:
-          false,
-
-        fecha_notificacion_whatsapp:
-          null,
-
-        notificado_mail:
-          false,
-
-        fecha_notificacion_mail:
-          null,
-
-        // ==========================================
-        // CAE
-        // ==========================================
-
+        id_alumno_cc: detalle.id_alumno_cc,
+        id_alumno: detalle.id_alumno,
+        fecha_transaccion: new Date(),
+        id_estado_cuota: rechazado ? 4 : 3,
+        importe: importePago,
+        fechaPago: fechaPago,
+        fecha_ultima_modificacion: new Date(),
+        fecha_respuesta_prisma: detalle.fecha_respuesta_prisma || null,
+        usuario: detalle.usuario_alta || null,
+        numero_comprobante: convertirNumero(detalle.numero_comprobante),
+        nroLote: convertirNumero(detalle.numero_lote),
+        nroAutorizacion: convertirNumero(detalle.numero_codigo_banco_pagador),
+        id_medio_pago: id_medio_pago || null,
+        id_marca_tarjeta: id_marca_tarjeta,
+        id_motivo_rechazo1: rechazado
+          ? valorRechazo(detalle.rechazo1, codigoError)
+          : 0,
+        id_motivo_rechazo2: rechazado
+          ? valorRechazo(detalle.rechazo2, codigoError)
+          : 0,
+        codigo_error_debito: rechazado ? detalle.codigo_error_debito : null,
+        descripcion_error_debito: rechazado
+          ? detalle.descripcion_error_debito
+          : null,
+        punto_venta: rechazado ? null : puntoVenta,
+        comprobante_tipo: rechazado ? null : comprobanteTipo,
+        comprobante_numero: rechazado ? null : comprobanteNumero,
+        importe_actualizado: false,
+        fecha_actualizacion_importe: null,
+        notificado_rechazo: false,
+        fecha_notificacion_rechazo: null,
+        notificado_whatsapp: false,
+        fecha_notificacion_whatsapp: null,
+        notificado_mail: false,
+        fecha_notificacion_mail: null,
         cae: cae,
       };
 
-      // ==================================================
-      // CREAR TRANSACCION
-      // ==================================================
+      const pagoCreado = await pagosService.createPagoCuota(body);
+      const idTransaccion =
+        pagoCreado?.id_transaccion_cc ??
+        pagoCreado?.id_transaccion ??
+        pagoCreado?.id ??
+        null;
 
-      const pagoCreado = //AGREGADO PARA ENVIO EMAIL
-      await pagosService.createPagoCuota(
-        body
-      );
+      const pagoConId = {
+        ...body,
+        id_transaccion_cc: idTransaccion,
+      };
 
-      ///AGREGADO PARA ENVIO DE CORREO
       if (!rechazado && configuracion.debeFacturar && datosAfip) {
         notificacionesPendientes.push({
+          tipo: "EXITO",
           idAlumno: detalle.id_alumno,
           idEntidadEducativa: identidadEducativa,
-          pago: {
-            ...body,
-            id_transaccion_cc:
-              pagoCreado?.id_transaccion_cc ??
-              pagoCreado?.id_transaccion ??
-              pagoCreado?.id ??
-              null,
-          },
+          pago: pagoConId,
           datosAfip,
           body,
         });
+      } else if (rechazado && !detalle.notificado_rechazo) {
+        notificacionesPendientes.push({
+          tipo: "RECHAZO",
+          idAlumno: detalle.id_alumno,
+          idEntidadEducativa: identidadEducativa,
+          pago: pagoConId,
+          body,
+          rechazo: {
+            fechaPago,
+            importeOriginal,
+            codigoError: codigoError || "SIN_CODIGO",
+            descripcionError: descripcionError || "Sin descripción",
+            nombreArchivo,
+            idAlumnoCc: detalle.id_alumno_cc,
+          },
+        });
       }
-      //HASTA ACÁ DEL ENVIO DE CORREO
-
 
       cantidadTransacciones++;
-
-      // ==================================================
-      // CONTAR AFECTACIÓN EXITOSA
-      // ==================================================
 
       if (!rechazado) {
         afectadosExitosamente++;
       }
-
-      // ==================================================
-      // MARCAR COMO PROCESADO
-      // ==================================================
 
       await client.query(
         `
@@ -964,139 +496,79 @@ const procesarArchivo = async (archivo) => {
           SET procesado = 1
           WHERE id_archivo_respuesta_detalle = $1
         `,
-        [
-          detalle.id_archivo_respuesta_detalle,
-        ]
+        [detalle.id_archivo_respuesta_detalle]
       );
     }
 
-    // ==================================================
-    // COMMIT
-    // ==================================================
-
     await client.query("COMMIT");
 
-    //AGREGADO ENVÍO DE CORREOS
+    // ==================================================
+    // ENVÍO DE CORREOS (ÉXITO Y RECHAZO)
+    // ==================================================
+
     for (const notif of notificacionesPendientes) {
       try {
-        await notificarFacturaPago({
-          db: pool,
-          idAlumno: notif.idAlumno,
-          idEntidadEducativa: notif.idEntidadEducativa,
-          pago: notif.pago,
-          datosAfip: notif.datosAfip,
-          body: notif.body,
-        });
+        if (notif.tipo === "EXITO") {
+          await notificarFacturaPago({
+            db: pool,
+            idAlumno: notif.idAlumno,
+            idEntidadEducativa: notif.idEntidadEducativa,
+            pago: notif.pago,
+            datosAfip: notif.datosAfip,
+            body: notif.body,
+          });
+        } else if (notif.tipo === "RECHAZO") {
+          await notificarRechazoDebito({
+            db: pool,
+            idAlumno: notif.idAlumno,
+            idEntidadEducativa: notif.idEntidadEducativa,
+            pago: notif.pago,
+            body: notif.body,
+            rechazo: notif.rechazo,
+          });
+        }
       } catch (notifError) {
         console.error(
-          `Error enviando notificación de pago (alumno ${notif.idAlumno}):`,
+          `Error enviando notificación (${notif.tipo}, alumno ${notif.idAlumno}):`,
           notifError
         );
       }
     }
-///FIN DE AGREGADO CORREO
 
-    // ==================================================
-    // ARMAR RESUMEN
-    // ==================================================
-
-    const rechazos =
-      Object.values(
-        resumenRechazos
-      );
-
-    // ==================================================
-    // RESPUESTA
-    // ==================================================
+    const rechazos = Object.values(resumenRechazos);
 
     return {
       ok: true,
-
-      archivo:
-        nombreArchivo,
-
+      archivo: nombreArchivo,
       tabla,
-
-      registros:
-        cantidad,
-
-      detalles:
-        resultadoDetalles.rows.length,
-
-      transacciones:
-        cantidadTransacciones,
-
-      facturas:
-        cantidadFacturas,
-
-      rechazos:
-        cantidadRechazos,
-
-      debeFacturar:
-        configuracion.debeFacturar,
-
-      mensaje:
-        "Archivo procesado correctamente",
-
-      // ==================================================
-      // RESUMEN PARA EL FRONTEND
-      // ==================================================
-
+      registros: cantidad,
+      detalles: resultadoDetalles.rows.length,
+      transacciones: cantidadTransacciones,
+      facturas: cantidadFacturas,
+      rechazos: cantidadRechazos,
+      debeFacturar: configuracion.debeFacturar,
+      mensaje: "Archivo procesado correctamente",
       resumen: {
-        totalRegistros:
-          resultadoDetalles.rows.length,
-
-        afectadosExitosamente:
-          afectadosExitosamente,
-
-        noAfectados:
-          noAfectados,
-
-        rechazos:
-          rechazos,
+        totalRegistros: resultadoDetalles.rows.length,
+        afectadosExitosamente,
+        noAfectados,
+        rechazos,
       },
     };
-
   } catch (error) {
-    console.error(
-      "Error procesando archivo:",
-      error
-    );
-
+    console.error("Error procesando archivo:", error);
     try {
-      await client.query(
-        "ROLLBACK"
-      );
+      await client.query("ROLLBACK");
     } catch (rollbackError) {
-      console.error(
-        "Error ejecutando ROLLBACK:",
-        rollbackError
-      );
+      console.error("Error ejecutando ROLLBACK:", rollbackError);
     }
-
     throw error;
-
   } finally {
     client.release();
-
-    // ==================================================
-    // ELIMINAR ARCHIVO TEMPORAL
-    // ==================================================
-
-    if (
-      fs.existsSync(rutaArchivo)
-    ) {
-      fs.unlinkSync(
-        rutaArchivo
-      );
+    if (fs.existsSync(rutaArchivo)) {
+      fs.unlinkSync(rutaArchivo);
     }
   }
 };
 
-// ======================================================
-// EXPORT
-// ======================================================
-
-export {
-  procesarArchivo
-};
+export { procesarArchivo };
