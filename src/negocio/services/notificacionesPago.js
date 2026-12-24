@@ -1387,3 +1387,130 @@ resultados.forEach((res, idx) => {
     );
   }
 }
+
+
+//PARA LOS RECHAZADOS DEL DEBITO SIN EXITO
+export async function notificarRechazoDebito({
+  db = pool,
+  idAlumno,
+  idEntidadEducativa,
+  pago,
+  body,
+  rechazo = {}
+}) {
+  const correos = await obtenerCorreosAlumnoYAllegados(db, idAlumno);
+  if (!correos.length) return { enviado: false, motivo: 'SIN_CORREOS' };
+
+  let escuela = null;
+  let nombreEscuela = 'Institución Educativa';
+  let logoHtml = '';
+
+  if (idEntidadEducativa) {
+    escuela = await consultarDatosEscuelaCompletos(db, idEntidadEducativa);
+    if (escuela) {
+      nombreEscuela = escuela.entidadeducativa || nombreEscuela;
+      logoHtml = construirLogoHtml(escuela.logo, nombreEscuela);
+    }
+  }
+
+  const alumnoData = await consultarDatosAlumnoYTutor(
+    db,
+    idAlumno,
+    pago?.id_alumno_cc ?? body?.id_alumno_cc
+  );
+
+  const nombreAlumno =
+    alumnoData?.nombre_alumno || body?.nombrealumno || `Alumno ${idAlumno}`;
+
+  const fechaPagoStr =
+    formatearFechaDDMMYYYY(
+      rechazo?.fechaPago ?? pago?.fechaPago ?? body?.fechaPago
+    ) || 'sin fecha informada';
+
+  const importeAbs = Math.abs(
+    Number(rechazo?.importeOriginal ?? body?.importe ?? pago?.importe ?? 0) || 0
+  );
+  const importeFormateado = new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    minimumFractionDigits: 2
+  }).format(importeAbs);
+
+  const codigoError = String(
+    rechazo?.codigoError ?? pago?.codigo_error_debito ?? 'SIN_CODIGO'
+  ).trim();
+  const descripcionError = String(
+    rechazo?.descripcionError ?? pago?.descripcion_error_debito ?? ''
+  ).trim();
+
+  const motivoTexto =
+    descripcionError && descripcionError.toLowerCase() !== 'sin descripción'
+      ? `${descripcionError} (código ${codigoError})`
+      : `Código de rechazo ${codigoError}`;
+
+  const conceptoTexto =
+    alumnoData?.descripcion_cc ||
+    body?.concepto ||
+    pago?.descripcion ||
+    'Débito automático';
+
+  const asunto = `Débito automático no realizado - ${nombreEscuela}`;
+
+  const htmlCorreo = `
+    <div style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
+      ${logoHtml}
+      <h2 style="margin: 12px 0 6px;">Aviso de débito automático no realizado</h2>
+      <p>
+        Informamos que el débito automático correspondiente a <strong>${nombreAlumno}</strong>
+        no pudo procesarse.
+      </p>
+      <ul style="padding-left: 18px;">
+        <li><strong>Concepto:</strong> ${conceptoTexto}</li>
+        <li><strong>Fecha de débito:</strong> ${fechaPagoStr}</li>
+        <li><strong>Importe:</strong> ${importeFormateado}</li>
+        <li><strong>Motivo informado:</strong> ${motivoTexto}</li>
+      </ul>
+      <p>
+        Por favor, comunicate con administración o verificá el medio de pago adherido
+        para regularizar la cuota.
+      </p>
+    </div>
+  `;
+
+  let algunEnvioOk = false;
+  const resultados = await Promise.allSettled(
+    correos.map((correo) =>
+      enviarMail(
+        null,
+        // correo,
+        'cuevabros@gmail.com', // <- dejalo igual que en notificarFacturaPago hasta probar en prod
+        asunto,
+        htmlCorreo,
+        null, // sin adjunto PDF
+        idEntidadEducativa ? Number(idEntidadEducativa) : null,
+        null
+      )
+    )
+  );
+
+  resultados.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      algunEnvioOk = true;
+    } else {
+      console.error(`Error al enviar aviso de rechazo a ${correos[idx]}:`, res.reason);
+    }
+  });
+
+  const idTransaccion = pago?.id_transaccion_cc ?? pago?.id_transaccion ?? pago?.id;
+  if (algunEnvioOk && idTransaccion) {
+    await db.query(
+      `UPDATE public.transaccion_cuenta_corriente
+          SET notificado_rechazo = true,
+              fecha_notificacion_rechazo = COALESCE(fecha_notificacion_rechazo, LOCALTIMESTAMP)
+        WHERE id_transaccion_cc = $1`,
+      [idTransaccion]
+    );
+  }
+
+  return { enviado: algunEnvioOk };
+}
