@@ -102848,3 +102848,36 @@
 {"level":40,"time":1798132121277,"pid":2788,"hostname":"DESKTOP-G8F9RK0","msg":"Le queda (215990) segundos para que la sesion se expire"}
 {"level":40,"time":1798132125507,"pid":2788,"hostname":"DESKTOP-G8F9RK0","msg":"Le queda (215986) segundos para que la sesion se expire"}
 {"level":40,"time":1798132134795,"pid":2788,"hostname":"DESKTOP-G8F9RK0","msg":"Le queda (215977) segundos para que la sesion se expire"}
+{"level":50,"time":1798132996075,"pid":1536,"hostname":"German","errno":-4077,"code":"ECONNRESET","syscall":"read","stack":"Error: read ECONNRESET\n    at C:\\Users\\GermanNotebook\\Desktop\\DISCO VIEJO\\CARPETAS\\SISTEMA ESCUELA NUEVO\\BackEnd\\node_modules\\pg-pool\\index.js:45:11\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async LoginService.buscar_usuario (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/negocio/services/login.service.js:6:22)\n    at async controladorLoginp (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/ruteo/controllers/controllerLogin.js:11:21)","type":"Error","msg":"read ECONNRESET"}
+{"level":40,"time":1798133352927,"pid":8676,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798133353164,"pid":8676,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798133549376,"pid":12744,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798133549500,"pid":12744,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798133864442,"pid":13020,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798133864510,"pid":13020,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798133870422,"pid":13020,"hostname":"German","msg":"Le queda (215993) segundos para que la sesion se expire"}
+{"level":40,"time":1798134053980,"pid":19972,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798134054079,"pid":19972,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798134058961,"pid":19972,"hostname":"German","msg":"Le queda (215995) segundos para que la sesion se expire"}
+{"level":40,"time":1798134113824,"pid":19972,"hostname":"German","msg":"Le queda (215940) segundos para que la sesion se expire"}
+{"level":40,"time":1798134512328,"pid":19972,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798134512409,"pid":19972,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798134526976,"pid":19972,"hostname":"German","msg":"Le queda (215985) segundos para que la sesion se expire"}
+{"level":40,"time":1798134559343,"pid":19972,"hostname":"German","msg":"Le queda (215952) segundos para que la sesion se expire"}
+{"level":40,"time":1798134578809,"pid":19972,"hostname":"German","msg":"Le queda (215933) segundos para que la sesion se expire"}
+{"level":40,"time":1798134609672,"pid":19972,"hostname":"German","msg":"Le queda (215902) segundos para que la sesion se expire"}
+{"level":40,"time":1798134626548,"pid":19972,"hostname":"German","msg":"Le queda (215885) segundos para que la sesion se expire"}
+{"level":40,"time":1798134892506,"pid":19972,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798134892569,"pid":19972,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798134897842,"pid":19972,"hostname":"German","msg":"Le queda (215994) segundos para que la sesion se expire"}
+{"level":40,"time":1798135824035,"pid":10768,"hostname":"German","msg":"Le queda (215994) segundos para que la sesion se expire"}
+{"level":40,"time":1798135824096,"pid":10768,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798135829599,"pid":10768,"hostname":"German","msg":"Le queda (215994) segundos para que la sesion se expire"}
+{"level":40,"time":1798136231571,"pid":10768,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798136231720,"pid":10768,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798136237901,"pid":10768,"hostname":"German","msg":"Le queda (215993) segundos para que la sesion se expire"}
+{"level":50,"time":1798139458359,"pid":16200,"hostname":"German","errno":-4077,"code":"ECONNRESET","syscall":"read","stack":"Error: read ECONNRESET\n    at C:\\Users\\GermanNotebook\\Desktop\\DISCO VIEJO\\CARPETAS\\SISTEMA ESCUELA NUEVO\\BackEnd\\node_modules\\pg-pool\\index.js:45:11\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async LoginService.buscar_usuario (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/negocio/services/login.service.js:6:22)\n    at async controladorLoginp (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/ruteo/controllers/controllerLogin.js:11:21)","type":"Error","msg":"read ECONNRESET"}
+{"level":50,"time":1798139479584,"pid":16200,"hostname":"German","errno":-4077,"code":"ECONNRESET","syscall":"read","stack":"Error: read ECONNRESET\n    at C:\\Users\\GermanNotebook\\Desktop\\DISCO VIEJO\\CARPETAS\\SISTEMA ESCUELA NUEVO\\BackEnd\\node_modules\\pg-pool\\index.js:45:11\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async LoginService.buscar_usuario (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/negocio/services/login.service.js:6:22)\n    at async controladorLoginp (file:///C:/Users/GermanNotebook/Desktop/DISCO%20VIEJO/CARPETAS/SISTEMA%20ESCUELA%20NUEVO/BackEnd/src/ruteo/controllers/controllerLogin.js:11:21)","type":"Error","msg":"read ECONNRESET"}
+{"level":40,"time":1798139706281,"pid":19712,"hostname":"German","msg":"Le queda (215998) segundos para que la sesion se expire"}
+{"level":40,"time":1798139706358,"pid":19712,"hostname":"German","msg":"Le queda (215999) segundos para que la sesion se expire"}
+{"level":40,"time":1798139715164,"pid":19712,"hostname":"German","msg":"Le queda (215990) segundos para que la sesion se expire"}

@@ -18,9 +18,21 @@ const procesarArchivo = async (req, res) => {
       });
     }
 
+    const identidadEducativa = Number(req.user?.identidadeducativa);
+
+    if (!Number.isInteger(identidadEducativa) || identidadEducativa <= 0) {
+      return res.status(403).json({
+        ok: false,
+        mensaje: "La sesión no tiene una institución educativa seleccionada"
+      });
+    }
+
     console.log("🔥 VOY A LLAMAR AL SERVICE");
 
-    const resultado = await procesarArchivoService(req.file);
+    const resultado = await procesarArchivoService(
+      req.file,
+      identidadEducativa
+    );
 
     console.log("🔥 EL SERVICE TERMINÓ");
     console.log("Resultado:", resultado);

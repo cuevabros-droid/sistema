@@ -12,6 +12,7 @@ import {
   notificarFacturaPago,
   notificarRechazoDebito,
 } from "./notificacionesPago.js";
+import { pagosService } from "./pagos.service.js";
 
 // ======================================================
 // DETERMINAR TABLA
@@ -245,7 +246,13 @@ const obtenerCodigoRechazo = (detalle) => {
 // PROCESAR ARCHIVO
 // ======================================================
 
-const procesarArchivo = async (archivo) => {
+const procesarArchivo = async (archivo, identidadEducativa) => {
+  const idEntidadEducativa = Number(identidadEducativa);
+
+  if (!Number.isInteger(idEntidadEducativa) || idEntidadEducativa <= 0) {
+    throw new Error("No se especificó una institución educativa válida.");
+  }
+
   const client = await pool.connect();
 
   const nombreArchivo = archivo.originalname;
@@ -253,7 +260,6 @@ const procesarArchivo = async (archivo) => {
 
   try {
     const fechaPago = obtenerFechaPago(nombreArchivo);
-    const identidadEducativa = 1;
     const tabla = obtenerTabla(nombreArchivo);
 
     if (!tabla) {
@@ -261,9 +267,8 @@ const procesarArchivo = async (archivo) => {
     }
 
     const configuracion = await obtenerConfiguracionFacturacion(
-      identidadEducativa
+      idEntidadEducativa
     );
-
     await client.query("BEGIN");
     await client.query(`DELETE FROM ${tabla}`);
 
@@ -314,7 +319,7 @@ const procesarArchivo = async (archivo) => {
     let noAfectados = 0;
 
     const resumenRechazos = {};
-    const notificacionesPendientes = []; // <-- CORREGIDO
+    const notificacionesPendientes = [];
 
     for (const detalle of resultadoDetalles.rows) {
       const rechazado = tieneRechazo(detalle);
@@ -363,7 +368,7 @@ const procesarArchivo = async (archivo) => {
       let comprobanteNumero = null;
       let puntoVenta = null;
       let comprobanteTipo = null;
-      let datosAfip = null; // <-- CORREGIDO
+      let datosAfip = null;
 
       if (!rechazado && configuracion.debeFacturar) {
         const datosTutor = await obtenerDatosTutor(client, detalle.id_alumno);
@@ -386,7 +391,7 @@ const procesarArchivo = async (archivo) => {
           impNeto: importe,
           impIva: 0,
           condicionIvaReceptorId: configuracion.condicionIvaReceptorId,
-        });
+        }, idEntidadEducativa);
 
         cae = datosAfip?.cae ?? null;
         vencimientoCae = datosAfip?.vencimientoCae ?? null;
@@ -461,7 +466,7 @@ const procesarArchivo = async (archivo) => {
         notificacionesPendientes.push({
           tipo: "EXITO",
           idAlumno: detalle.id_alumno,
-          idEntidadEducativa: identidadEducativa,
+          idEntidadEducativa: idEntidadEducativa,
           pago: pagoConId,
           datosAfip,
           body,
@@ -470,7 +475,7 @@ const procesarArchivo = async (archivo) => {
         notificacionesPendientes.push({
           tipo: "RECHAZO",
           idAlumno: detalle.id_alumno,
-          idEntidadEducativa: identidadEducativa,
+          idEntidadEducativa: idEntidadEducativa,
           pago: pagoConId,
           body,
           rechazo: {
