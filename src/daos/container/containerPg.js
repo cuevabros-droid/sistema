@@ -5396,6 +5396,226 @@ async deleteParametro(idOrObjeto, maybeIdEstablecimiento) {
   }
 }
 
+async getNotificaciones({
+  categoria = "ALL",
+  canal = "ALL",
+  estado = "ALL",
+  q = "",
+  page = 1,
+  limit = 20,
+} = {}) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 20, 100));
+  const safePage = Math.max(1, Number(page) || 1);
+  const offset = (safePage - 1) * safeLimit;
+
+  const normCategoria = categoria && String(categoria).trim() !== "" ? String(categoria).trim() : "ALL";
+  const normCanal     = canal && String(canal).trim() !== "" ? String(canal).trim() : "ALL";
+  const normEstado    = estado && String(estado).trim() !== "" ? String(estado).trim() : "ALL";
+  const qEscapado     = String(q ?? "").trim().replace(/[%_\\]/g, "\\$&");
+
+  const sql = `
+    WITH base AS (
+        SELECT
+            t.id_transaccion_cc AS id,
+            t.id_alumno_cc,
+            t.fecha_pago,
+            t.importe,
+            COALESCE(t.importe_actualizado, FALSE) AS importe_actualizado,
+            t.numero_comprobante,
+            t.punto_venta,
+            t.comprobante_tipo,
+            t.comprobante_numero,
+            t.cae,
+            t.codigo_error_debito,
+            t.descripcion_error_debito,
+            t.notificado_rechazo,
+            t.fecha_notificacion_rechazo,
+            t.notificado_whatsapp,
+            t.fecha_notificacion_whatsapp,
+            t.notificado_mail,
+            t.fecha_notificacion_mail,
+
+            TRIM(
+                COALESCE(p_alu.apellidos, '') ||
+                CASE WHEN p_alu.apellidos IS NOT NULL AND p_alu.nombres IS NOT NULL THEN ', ' ELSE '' END ||
+                COALESCE(p_alu.nombres, '')
+            ) AS alumno_nombre,
+
+            COALESCE(
+                NULLIF(TRIM(p_alu.correo_electronico), ''),
+                contacto.email_allegado
+            ) AS alumno_email,
+            COALESCE(
+                NULLIF(TRIM(p_alu.telefono), ''),
+                contacto.tel_allegado
+            ) AS alumno_whatsapp,
+
+            (t.cae IS NOT NULL OR t.comprobante_numero IS NOT NULL) AS tiene_factura
+        FROM transaccion_cuenta_corriente t
+        JOIN alumno_cuenta_corriente acc
+          ON acc.id_alumno = t.id_alumno_cc
+        JOIN alumno a
+          ON a.id_alumno = acc.id_alumno
+        JOIN persona p_alu
+          ON p_alu.id_persona = a.id_persona
+        LEFT JOIN LATERAL (
+            SELECT
+                STRING_AGG(DISTINCT NULLIF(TRIM(p_all.correo_electronico), ''), ', ' ORDER BY NULLIF(TRIM(p_all.correo_electronico), '')) AS email_allegado,
+                STRING_AGG(DISTINCT NULLIF(TRIM(p_all.telefono), ''), ', ' ORDER BY NULLIF(TRIM(p_all.telefono), '')) AS tel_allegado
+            FROM persona_allegado pa
+            JOIN persona p_all
+              ON p_all.id_persona = pa.id_persona
+            WHERE pa.id_alumno = a.id_alumno
+        ) contacto ON TRUE
+        WHERE (
+            COALESCE(t.notificado_mail, FALSE)
+            OR COALESCE(t.notificado_whatsapp, FALSE)
+            OR COALESCE(t.notificado_rechazo, FALSE)
+            OR t.codigo_error_debito IS NOT NULL
+        )
+    ),
+    expandido AS (
+        SELECT
+            (b.id::text || ':email') AS id,
+            b.id AS transaccion_id,
+            b.fecha_notificacion_mail AS fecha_envio,
+            CASE
+                WHEN b.notificado_rechazo IS TRUE OR b.codigo_error_debito IS NOT NULL THEN 'DEBITO_RESULTADO'
+                ELSE 'CARGO'
+            END AS categoria,
+            'email'::text AS canal,
+            COALESCE(NULLIF(b.alumno_nombre, ''), 'Sin alumno') AS alumno_nombre,
+            b.importe AS importe,
+            b.importe_actualizado,
+            NULLIF(
+                CONCAT_WS(
+                    '-',
+                    NULLIF(b.comprobante_tipo::text, ''),
+                    NULLIF(b.punto_venta::text, ''),
+                    NULLIF(b.comprobante_numero::text, '')
+                ),
+                ''
+            ) AS archivo_origen,
+            b.alumno_email AS destinatario,
+            CASE
+                WHEN b.codigo_error_debito IS NOT NULL AND COALESCE(b.notificado_mail, FALSE) IS FALSE THEN 'ERROR'
+                WHEN COALESCE(b.notificado_mail, FALSE) IS TRUE THEN 'ENVIADO'
+                ELSE 'PENDIENTE'
+            END AS estado,
+            1 AS intentos,
+            b.descripcion_error_debito AS ultimo_error,
+            CASE
+                WHEN b.tiene_factura THEN CONCAT('Factura / Pago (CAE ', COALESCE(b.cae::text, 's/n'), ')')
+                ELSE 'Generación de cargo'
+            END AS plantilla_o_asunto,
+            NULL::text AS provider_message_id,
+            b.tiene_factura,
+            b.fecha_pago
+        FROM base b
+        WHERE COALESCE(b.notificado_mail, FALSE) IS TRUE
+           OR (b.codigo_error_debito IS NOT NULL AND b.alumno_email IS NOT NULL)
+
+        UNION ALL
+
+        SELECT
+            (b.id::text || ':whatsapp') AS id,
+            b.id AS transaccion_id,
+            b.fecha_notificacion_whatsapp AS fecha_envio,
+            CASE
+                WHEN b.notificado_rechazo IS TRUE OR b.codigo_error_debito IS NOT NULL THEN 'DEBITO_RESULTADO'
+                ELSE 'CARGO'
+            END AS categoria,
+            'whatsapp'::text AS canal,
+            COALESCE(NULLIF(b.alumno_nombre, ''), 'Sin alumno') AS alumno_nombre,
+            b.importe AS importe,
+            b.importe_actualizado,
+            NULLIF(
+                CONCAT_WS(
+                    '-',
+                    NULLIF(b.comprobante_tipo::text, ''),
+                    NULLIF(b.punto_venta::text, ''),
+                    NULLIF(b.comprobante_numero::text, '')
+                ),
+                ''
+            ) AS archivo_origen,
+            b.alumno_whatsapp AS destinatario,
+            CASE
+                WHEN b.codigo_error_debito IS NOT NULL AND COALESCE(b.notificado_whatsapp, FALSE) IS FALSE THEN 'ERROR'
+                WHEN COALESCE(b.notificado_whatsapp, FALSE) IS TRUE THEN 'ENVIADO'
+                ELSE 'PENDIENTE'
+            END AS estado,
+            1 AS intentos,
+            b.descripcion_error_debito AS ultimo_error,
+            CASE
+                WHEN b.tiene_factura THEN CONCAT('Factura / Pago (CAE ', COALESCE(b.cae::text, 's/n'), ')')
+                ELSE 'Generación de cargo'
+            END AS plantilla_o_asunto,
+            NULL::text AS provider_message_id,
+            b.tiene_factura,
+            b.fecha_pago
+        FROM base b
+        WHERE COALESCE(b.notificado_whatsapp, FALSE) IS TRUE
+           OR (b.codigo_error_debito IS NOT NULL AND b.alumno_whatsapp IS NOT NULL)
+    ),
+    filtrado AS (
+        SELECT *
+        FROM expandido
+        WHERE ($1::text = 'ALL' OR categoria = $1::text)
+          AND ($2::text = 'ALL' OR canal     = $2::text)
+          AND ($3::text = 'ALL' OR estado    = $3::text)
+          AND (
+              $4::text = '' OR
+              alumno_nombre                ILIKE '%' || $4::text || '%' ESCAPE '\\' OR
+              COALESCE(archivo_origen, '') ILIKE '%' || $4::text || '%' ESCAPE '\\' OR
+              COALESCE(destinatario, '')   ILIKE '%' || $4::text || '%' ESCAPE '\\'
+          )
+    )
+    SELECT
+        (SELECT COUNT(*)::bigint FROM filtrado) AS total,
+        f.id,
+        f.transaccion_id,
+        f.fecha_envio,
+        f.categoria,
+        f.canal,
+        f.alumno_nombre,
+        f.importe,
+        f.importe_actualizado,
+        f.archivo_origen,
+        f.destinatario,
+        f.estado,
+        f.intentos,
+        f.ultimo_error,
+        f.plantilla_o_asunto,
+        f.provider_message_id,
+        f.tiene_factura,
+        f.fecha_pago
+    FROM filtrado f
+    ORDER BY f.fecha_envio DESC NULLS LAST, f.transaccion_id DESC
+    LIMIT $5::int OFFSET $6::int;
+  `;
+
+  const params = [normCategoria, normCanal, normEstado, qEscapado, safeLimit, offset];
+  console.log("NOTIF PARAMS:", { normCategoria, normCanal, normEstado, qEscapado, safeLimit, offset });
+
+  try {
+    const { rows } = await pool.query(sql, params);
+
+    return {
+      items: rows,
+      total: Number(rows[0]?.total ?? 0),
+    };
+  } catch (error) {
+    if (error?.position) {
+      const pos = Number(error.position);
+      const start = Math.max(0, pos - 140);
+      const end = Math.min(sql.length, pos + 140);
+      error.sqlSnippet =
+        sql.slice(start, pos) + " >>>HERE<<< " + sql.slice(pos, end);
+    }
+    throw error;
+  }
+}
+
 }
 
 export { ContainerPg };

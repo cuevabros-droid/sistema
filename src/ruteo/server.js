@@ -20,6 +20,7 @@ import routerApiAfip from './routers/RouterApiAfip.js';
 import routerApiParametros from './routers/RouterApiParametros.js';
 import routerApiUsuarios from './routers/routerApiUsuarios.js';
 import routerApiReportes from './routers/routerApiReportes.js';
+import routerApiNotificaciones from './routers/routerApiNotificaciones.js';
 import {PUERTO_POR_DEFECTO} from '../config/config.js'
 import parseArgs from 'yargs/yargs'
 import { multer_function } from '../negocio/utils/multer.js'
@@ -45,12 +46,32 @@ const publicPath = path.join(__dirname, '../../public');
   exposedHeaders: ['Content-Disposition'] // 👈 CLAVE: Permite que el navegador reconozca el adjunto
 }));*/
 
-servidor.use(cors({
-  //origin: 'http://localhost:3000', // 👈 URL exacta del frontend (SIN / al final)
-  origin: '*', // O la URL de tu frontend React
+/*servidor.use(cors({
+  origin: 'http://localhost:3000', // 👈 URL exacta del frontend (SIN / al final)
+  //origin: '*', // O la URL de tu frontend React
   credentials: true,                // 👈 Permitir cookies de sesión
   exposedHeaders: ['Content-Disposition']
+}));*/
+
+const allowedOrigins = [
+  'http://localhost:3000',
+  'http://192.168.56.1:3000', // si accedés desde red local
+];
+
+servidor.use(cors({
+  origin: (origin, callback) => {
+    // Permite curl/Postman o peticiones server-to-server sin Origin
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origen no permitido por CORS'));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Content-Disposition'],
 }));
+
+servidor.options('*', cors());
 
 
 //servidor.use(cors());
@@ -93,6 +114,7 @@ servidor.use('/api/', routerApiAfip)
 servidor.use('/api/parametros', routerApiParametros)
 servidor.use('/api/usuarios', routerApiUsuarios)
 servidor.use('/api/reportes', routerApiReportes)
+servidor.use('/api/notificaciones', routerApiNotificaciones)
 //servidor.use(express.static('public'));
 //servidor.use('/public', express.static('public'));
 //const __filename = fileURLToPath(import.meta.url);
