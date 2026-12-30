@@ -53,12 +53,19 @@ const publicPath = path.join(__dirname, '../../public');
   exposedHeaders: ['Content-Disposition']
 }));*/
 
+const envOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const allowedOrigins = [
   'http://localhost:3000',
-  'http://192.168.56.1:3000', // si accedés desde red local
+  'http://192.168.56.1:3000',
+  'https://gestion.escuelasagradafamilia.com.ar',
+  ...envOrigins,
 ];
 
-servidor.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
     // Permite curl/Postman o peticiones server-to-server sin Origin
     if (!origin) return callback(null, true);
@@ -69,9 +76,10 @@ servidor.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   exposedHeaders: ['Content-Disposition'],
-}));
+};
 
-servidor.options('*', cors());
+servidor.use(cors(corsOptions));
+servidor.options('*', cors(corsOptions));
 
 
 //servidor.use(cors());
